@@ -22,42 +22,64 @@ const (
 )
 
 func runDockerDemo(ctx context.Context, cfg sandbox.Config, command sandbox.Command, length int, trace bool, stdout, stderr io.Writer) error {
-	// A closed terminal pipeline should cancel the exchange and still remove the container.
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGPIPE)
 	defer stop()
-	cfg.TimeoutSeconds = int(dockerSetupTimeout / time.Second)
-	setupCtx, cancelSetup := context.WithTimeout(ctx, dockerSetupTimeout)
-	session, err := sandbox.Create(setupCtx, cfg)
-	cancelSetup()
-	if errors.Is(err, sandbox.ErrImageNotFound) {
-		return fmt.Errorf("образ %q отсутствует: %w\nСоберите образ командой docker build -f infra/mcp-demo/Dockerfile -t %s .",
-			cfg.Image, err, cfg.Image)
-	}
-	if err != nil {
-		return fmt.Errorf("запуск Docker-песочницы: %w", err)
-	}
-	fmt.Fprintf(stderr, "Контейнер MCP %s\n", session.ID())
 
 	var traceOutput io.Writer
 	if trace {
 		traceOutput = stderr
 	}
 	var code string
-	result, runErr := session.RunStream(ctx, command, mcpExchangeTimeout, func(fromServer io.Reader, toServer io.Writer) error {
+	err := runDockerExchange(ctx, cfg, command, "", stderr, func(fromServer io.Reader, toServer io.Writer) error {
 		var err error
 		code, err = mcpdemo.RunClient(fromServer, toServer, length, stderr, traceOutput)
 		return err
 	})
+	if errors.Is(err, sandbox.ErrImageNotFound) {
+		return fmt.Errorf("%w\nСоберите образ командой docker build -f infra/mcp-demo/Dockerfile -t %s .", err, cfg.Image)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, code)
+	return err
+}
+
+func runConfiguredDocker(ctx context.Context, server configuredServer, stderr io.Writer, exchange func(io.Reader, io.Writer) error) error {
+	cfg := sandbox.DefaultConfig()
+	cfg.Image = server.Image
+	return runDockerExchange(ctx, cfg, sandbox.Command{Args: server.Command}, server.ID, stderr, exchange)
+}
+
+func runDockerExchange(ctx context.Context, cfg sandbox.Config, command sandbox.Command, serverID string, stderr io.Writer, exchange func(io.Reader, io.Writer) error) error {
+	cfg.TimeoutSeconds = int(dockerSetupTimeout / time.Second)
+	setupCtx, cancelSetup := context.WithTimeout(ctx, dockerSetupTimeout)
+	session, err := sandbox.Create(setupCtx, cfg)
+	cancelSetup()
+	if errors.Is(err, sandbox.ErrImageNotFound) {
+		return fmt.Errorf("образ %q отсутствует: %w", cfg.Image, err)
+	}
+	if err != nil {
+		return fmt.Errorf("запуск Docker-песочницы: %w", err)
+	}
+
+	var prefix string
+	if serverID != "" {
+		prefix = "[" + serverID + "] "
+	}
+	fmt.Fprintf(stderr, "Контейнер MCP %s%s\n", prefix, session.ID())
+	result, runErr := session.RunStream(ctx, command, mcpExchangeTimeout, exchange)
 
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), dockerRemoveTimeout)
 	cleanupErr := session.Close(cleanupCtx)
 	cancelCleanup()
 
 	if result.Stderr != "" {
-		fmt.Fprintln(stderr, strings.TrimSuffix(result.Stderr, "\n"))
+		diagnostics := strings.TrimSuffix(result.Stderr, "\n")
+		fmt.Fprintln(stderr, prefix+strings.ReplaceAll(diagnostics, "\n", "\n"+prefix))
 	}
 	if result.Truncated {
-		fmt.Fprintln(stderr, "Достигнут лимит stderr сервера Docker")
+		fmt.Fprintln(stderr, prefix+"Достигнут лимит stderr сервера Docker")
 	}
 	if result.ExitCode != 0 {
 		runErr = errors.Join(runErr, fmt.Errorf("MCP-сервер завершился с кодом %d", result.ExitCode))
@@ -68,9 +90,5 @@ func runDockerDemo(ctx context.Context, cfg sandbox.Config, command sandbox.Comm
 	if cleanupErr != nil {
 		cleanupErr = fmt.Errorf("удаление контейнера %s: %w", session.ID(), cleanupErr)
 	}
-	if err := errors.Join(runErr, cleanupErr); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(stdout, code)
-	return err
+	return errors.Join(runErr, cleanupErr)
 }

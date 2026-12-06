@@ -31,6 +31,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return mcpdemo.RunServer(stdin, stdout)
 	}
 
+	if len(args) > 0 && (args[0] == "list" || args[0] == "call") {
+		signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+		defer stop()
+		return runConfiguredCommand(signalCtx, args, runConfiguredDocker, stdout, stderr)
+	}
+
 	flags := flag.NewFlagSet("mcp-demo", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	length := flags.Int("length", 6, "количество цифр в проверочном коде")
