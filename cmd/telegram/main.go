@@ -16,6 +16,7 @@ import (
 	"otsoos/internal/agent"
 	"otsoos/internal/cli"
 	"otsoos/internal/gateway"
+	"otsoos/internal/reminder"
 	"otsoos/internal/serviceauth"
 	"otsoos/internal/taskservice"
 	"otsoos/internal/telegram"
@@ -64,7 +65,17 @@ func run() error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
+	release, err := acquireBotLock(filepath.Join(dir, "bot-lock.db"))
+	if err != nil {
+		return err
+	}
+	defer release()
 	statePath := filepath.Join(dir, "state.json")
+	reminders, err := reminder.Open(filepath.Join(dir, "reminders.db"))
+	if err != nil {
+		return err
+	}
+	defer reminders.Close()
 	var state snapshot
 	if data, err := os.ReadFile(statePath); err == nil {
 		if err := json.Unmarshal(data, &state); err != nil {
@@ -95,7 +106,7 @@ func run() error {
 	}
 	for i, id := range users {
 		userToken := serviceauth.UserToken(master, id)
-		service, err := taskservice.OpenLocalFor(userToken, model, id, i == 0)
+		service, err := taskservice.OpenLocalFor(userToken, model, id, i == 0, reminder.Tools(reminders, id)...)
 		if err != nil {
 			return err
 		}
@@ -147,8 +158,18 @@ func run() error {
 	bot.UnknownUser = func(id int64) {
 		fmt.Fprintf(os.Stderr, "Telegram user ID %d is not in TELEGRAM_ALLOWED_USER_IDS\n", id)
 	}
+	deliveryCtx, stopDelivery := context.WithCancel(ctx)
+	deliveryDone := make(chan struct{})
+	go func() {
+		defer close(deliveryDone)
+		reminders.Run(deliveryCtx, bot.SendReminder, func(err error) { fmt.Fprintln(os.Stderr, "Reminder:", err) })
+	}()
+	defer func() { stopDelivery(); <-deliveryDone }()
 	for ctx.Err() == nil {
 		if err := bot.Poll(ctx); err != nil {
+			if errors.Is(err, telegram.ErrPollingConflict) {
+				return err
+			}
 			fmt.Fprintln(os.Stderr, "Telegram:", err)
 			select {
 			case <-ctx.Done():

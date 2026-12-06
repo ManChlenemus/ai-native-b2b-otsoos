@@ -36,6 +36,12 @@ type serviceFailure struct {
 	Message string `json:"message"`
 }
 
+// JobFailedError means the accepted job has finished and must not be polled again.
+type JobFailedError struct{ Cause error }
+
+func (e *JobFailedError) Error() string { return e.Cause.Error() }
+func (e *JobFailedError) Unwrap() error { return e.Cause }
+
 func (f *serviceFailure) Error() string {
 	if f.Code == "" {
 		return f.Message
@@ -215,9 +221,9 @@ func (s *serviceBackend) pollJob(ctx context.Context, jobID string, emit Emit) e
 			return emit(*job.Answer)
 		case jobFailed:
 			if job.Error == nil {
-				return errors.New("ход завершился с ошибкой")
+				return &JobFailedError{Cause: errors.New("ход завершился с ошибкой")}
 			}
-			return job.Error
+			return &JobFailedError{Cause: job.Error}
 		case jobQueued, jobRunning:
 			select {
 			case <-ctx.Done():

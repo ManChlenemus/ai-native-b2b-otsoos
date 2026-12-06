@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -27,6 +28,8 @@ type Bot struct {
 	UnknownUser  func(int64)
 	Offset       int64
 }
+
+var ErrPollingConflict = errors.New("другой экземпляр бота получает сообщения с тем же токеном; остановите его на этом или другом компьютере")
 
 type update struct {
 	ID      int64 `json:"update_id"`
@@ -65,6 +68,9 @@ func (b *Bot) call(ctx context.Context, method string, payload any, result any) 
 		return err
 	}
 	defer resp.Body.Close()
+	if method == "getUpdates" && resp.StatusCode == http.StatusConflict {
+		return ErrPollingConflict
+	}
 	var envelope struct {
 		OK          bool            `json:"ok"`
 		Result      json.RawMessage `json:"result"`
@@ -182,6 +188,16 @@ func (b *Bot) handle(ctx context.Context, chatID int64, text, requestID string) 
 		id, err = backend.SendTurn(ctx, b.TaskIDs[chatID], text, output)
 	}
 	if err != nil {
+		var failed *cli.JobFailedError
+		if errors.As(err, &failed) {
+			if sendErr := b.send(ctx, chatID, "Не удалось выполнить этот запрос. Отправь сообщение заново, чтобы повторить попытку."); sendErr != nil {
+				return sendErr
+			}
+			if id != "" {
+				b.TaskIDs[chatID] = id
+			}
+			return nil
+		}
 		return err
 	}
 	b.TaskIDs[chatID] = id
@@ -206,6 +222,20 @@ func (b *Bot) send(ctx context.Context, chatID int64, text string) error {
 		text = text[len(part):]
 	}
 	return nil
+}
+
+// SendReminder uses only the configured owner, never a recipient supplied by the model.
+func (b *Bot) SendReminder(ctx context.Context, owner int64, text string) (int64, error) {
+	if !b.AllowedUsers[owner] {
+		return 0, errors.New("reminder recipient is not allowed")
+	}
+	var result struct {
+		ID int64 `json:"message_id"`
+	}
+	if err := b.call(ctx, "sendMessage", map[string]any{"chat_id": owner, "text": text}, &result); err != nil {
+		return 0, errors.New(strings.ReplaceAll(err.Error(), b.Token, "[redacted]"))
+	}
+	return result.ID, nil
 }
 
 func ParseUserID(value string) (int64, error) {
