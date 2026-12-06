@@ -1,0 +1,52 @@
+services:
+  spend-init:
+    image: postgres:17-alpine
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        for attempt in $$(seq 1 120); do
+          if [ "$$(psql -Atc "SELECT to_regclass(format('%I.%I', 'public', 'LiteLLM_SpendLogs')) IS NOT NULL")" = t ]; then
+            exec psql -v ON_ERROR_STOP=1 -v grafana_password="$$GRAFANA_SPEND_DB_PASSWORD" -v conditional_routes=fixture,assistant -f /spend-report.sql
+          fi
+          sleep 2
+        done
+        echo 'LiteLLM spend schema did not become ready' >&2
+        exit 1
+    environment:
+      PGHOST: database
+      PGDATABASE: fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture
+      PGCONNECT_TIMEOUT: '3'
+      GRAFANA_SPEND_DB_PASSWORD: fixture-grafana-reader
+    volumes:
+      - ../spend-report.sql:/spend-report.sql:ro
+      - ../provider-usage.sql:/provider-usage.sql:ro
+    depends_on:
+      database:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+      provider-usage-init:
+        condition: service_completed_successfully
+  grafana:
+    image: grafana/grafana:12.4.16
+    ports:
+      - '127.0.0.1:3000:3000'
+    networks: [default, observability-access]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: 'true'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GRAFANA_SPEND_DB_NAME: fixture
+      GRAFANA_SPEND_DB_PASSWORD: fixture-grafana-reader
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      spend-init:
+        condition: service_completed_successfully

@@ -16,7 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/propagation"
+
 	"otsoos/internal/agent"
+	"otsoos/internal/observability"
 )
 
 type Engine func(context.Context, []agent.Message) (string, error)
@@ -43,16 +46,18 @@ type Task struct {
 	Jobs      []string  `json:"jobs"`
 }
 type state struct {
-	Jobs     map[string]*Job   `json:"jobs"`
-	Tasks    map[string]*Task  `json:"tasks"`
-	Requests map[string]string `json:"requests"`
-	Queue    []string          `json:"queue"`
+	Jobs         map[string]*Job   `json:"jobs"`
+	Tasks        map[string]*Task  `json:"tasks"`
+	Requests     map[string]string `json:"requests"`
+	TraceParents map[string]string `json:"trace_parents,omitempty"`
+	Queue        []string          `json:"queue"`
 }
 type Service struct {
 	mu          sync.Mutex
 	state       state
 	path, token string
 	engine      Engine
+	recorder    *observability.Recorder
 	notify      chan struct{}
 	work        chan struct{}
 }
@@ -93,10 +98,14 @@ func (s *Service) ImportConversation(messages []agent.Message) (string, error) {
 }
 
 func New(path, token string, engine Engine) (*Service, error) {
+	return NewWithRecorder(path, token, engine, nil)
+}
+
+func NewWithRecorder(path, token string, engine Engine, recorder *observability.Recorder) (*Service, error) {
 	if path == "" || token == "" || engine == nil {
 		return nil, fmt.Errorf("state path, token and engine are required")
 	}
-	s := &Service{path: path, token: token, engine: engine, notify: make(chan struct{}), work: make(chan struct{}, 1)}
+	s := &Service{recorder: recorder, path: path, token: token, engine: engine, notify: make(chan struct{}), work: make(chan struct{}, 1)}
 	s.state = state{Jobs: map[string]*Job{}, Tasks: map[string]*Task{}, Requests: map[string]string{}, Queue: []string{}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &s.state); err != nil {
@@ -107,6 +116,9 @@ func New(path, token string, engine Engine) (*Service, error) {
 	}
 	if s.state.Jobs == nil || s.state.Tasks == nil || s.state.Requests == nil {
 		return nil, fmt.Errorf("invalid task state")
+	}
+	if s.state.TraceParents == nil {
+		s.state.TraceParents = make(map[string]string)
 	}
 	for _, job := range s.state.Jobs {
 		if job.Status == "running" {
@@ -209,10 +221,19 @@ func (s *Service) Run(ctx context.Context) {
 					messages = append(messages, agent.Message{Role: "assistant", Content: *previous.Answer})
 				}
 			}
+			parent := s.state.TraceParents[id]
 			s.signal()
 			s.mu.Unlock()
 			turnCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			turnCtx = (propagation.TraceContext{}).Extract(turnCtx, propagation.MapCarrier{"traceparent": parent})
+			turnCtx = observability.WithCorrelation(turnCtx, observability.Correlation{TaskID: job.TaskID, JobID: job.JobID})
+			turnCtx, finish := s.recorder.Start(turnCtx, observability.JobRun)
 			answer, runErr := s.engine(context.WithValue(turnCtx, taskIDKey{}, job.TaskID), messages)
+			result := observability.Result{Code: observability.ContextError(runErr)}
+			if result.Code == "" && (runErr != nil || strings.TrimSpace(answer) == "") {
+				result.Code = observability.TurnFailed
+			}
+			finish(result)
 			cancel()
 			s.mu.Lock()
 			job = s.state.Jobs[id]
@@ -328,6 +349,13 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) {
 		s.state.Tasks[task.ID] = task
 	}
 	job := &Job{TaskID: task.ID, JobID: newID("job_"), Status: "queued", UserText: input.Text, RequestID: input.RequestID, OriginalTaskID: input.TaskID, CreatedAt: time.Now().UTC()}
+	ctx := observability.WithCorrelation(r.Context(), observability.Correlation{TaskID: job.TaskID, JobID: job.JobID})
+	ctx, finish := s.recorder.Start(ctx, observability.JobAccept)
+	carrier := propagation.MapCarrier{}
+	(propagation.TraceContext{}).Inject(ctx, carrier)
+	if parent := carrier.Get("traceparent"); parent != "" {
+		s.state.TraceParents[job.JobID] = parent
+	}
 	s.state.Jobs[job.JobID] = job
 	task.Jobs = append(task.Jobs, job.JobID)
 	task.UpdatedAt = job.CreatedAt
@@ -335,6 +363,8 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) {
 	s.state.Queue = append(s.state.Queue, job.JobID)
 	if err := s.save(); err != nil {
 		delete(s.state.Jobs, job.JobID)
+		delete(s.state.TraceParents, job.JobID)
+		finish(observability.Result{Code: observability.JobSubmitFailed})
 		delete(s.state.Requests, input.RequestID)
 		s.state.Queue = s.state.Queue[:len(s.state.Queue)-1]
 		if newTask {
@@ -346,6 +376,7 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "internal_error", "Не удалось сохранить задание.")
 		return
 	}
+	finish(observability.Result{})
 	s.signal()
 	jsonResponse(w, 202, job)
 }

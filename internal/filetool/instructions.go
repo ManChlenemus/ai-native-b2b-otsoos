@@ -65,10 +65,10 @@ func (t SkillTool) Execute(ctx context.Context, args json.RawMessage) (string, e
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(args, &request); err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	if request.Name == "" || strings.ContainsAny(request.Name, "/\\.") {
-		return "", fmt.Errorf("invalid skill name")
+		return "", agent.InvalidToolArguments(fmt.Errorf("invalid skill name"))
 	}
 	return t.Store.Read(ctx, path.Join("skills", request.Name, "SKILL.md"))
 }

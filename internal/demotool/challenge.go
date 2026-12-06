@@ -30,10 +30,10 @@ func (t *Challenge) Execute(ctx context.Context, args json.RawMessage) (string, 
 	}
 	var input map[string]json.RawMessage
 	if err := json.Unmarshal(args, &input); err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	if input == nil || len(input) != 0 {
-		return "", fmt.Errorf("expected an empty arguments object")
+		return "", agent.InvalidToolArguments(fmt.Errorf("expected an empty arguments object"))
 	}
 	value := make([]byte, 16)
 	if _, err := rand.Read(value); err != nil {

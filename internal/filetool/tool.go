@@ -59,21 +59,21 @@ func (t Tool) Execute(ctx context.Context, args json.RawMessage) (string, error)
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	if t.store == nil {
 		return "", fmt.Errorf("workspace store is not configured")
 	}
 	p, err := workspacePath(request.Path)
 	if err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	switch t.name {
 	case "list_files":
 		return t.store.List(ctx, p)
 	case "read_file":
 		if p == "." {
-			return "", fmt.Errorf("path must name a file")
+			return "", agent.InvalidToolArguments(fmt.Errorf("path must name a file"))
 		}
 		content, err := t.store.Read(ctx, p)
 		if err != nil {
@@ -91,7 +91,7 @@ func (t Tool) Execute(ctx context.Context, args json.RawMessage) (string, error)
 		return content, nil
 	case "write_file":
 		if p == "." || request.Content == nil {
-			return "", fmt.Errorf("path and content are required")
+			return "", agent.InvalidToolArguments(fmt.Errorf("path and content are required"))
 		}
 		return t.store.Write(ctx, p, *request.Content)
 	default:

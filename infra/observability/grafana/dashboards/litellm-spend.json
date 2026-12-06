@@ -1,0 +1,833 @@
+{
+  "uid": "litellm-spend-overview",
+  "title": "Расход LiteLLM",
+  "tags": [
+    "litellm",
+    "observability"
+  ],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "route",
+        "label": "Маршрут",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "litellm-spend"
+        },
+        "definition": "SELECT \"__text\", \"__value\"\nFROM (\n    SELECT 0 AS sort, 'Все маршруты' AS \"__text\", '*' AS \"__value\"\n    UNION ALL\n    SELECT DISTINCT 1 AS sort, route, route\n    FROM observability.litellm_spend\n    WHERE $__timeFilter(started_at) AND route IS NOT NULL\n) AS routes\nORDER BY sort, \"__text\"",
+        "query": "SELECT \"__text\", \"__value\"\nFROM (\n    SELECT 0 AS sort, 'Все маршруты' AS \"__text\", '*' AS \"__value\"\n    UNION ALL\n    SELECT DISTINCT 1 AS sort, route, route\n    FROM observability.litellm_spend\n    WHERE $__timeFilter(started_at) AND route IS NOT NULL\n) AS routes\nORDER BY sort, \"__text\"",
+        "refresh": 2,
+        "sort": 0,
+        "current": {
+          "text": "Все маршруты",
+          "value": "*"
+        },
+        "options": [],
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "textbox",
+        "name": "job_id",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "trace_id",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Записи LiteLLM",
+      "description": "Записанные шлюзом запросы. Одна запись на первичный ключ spend log.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Записи\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Неполные записи",
+      "description": "Нет подтверждения токенов провайдера или нет расчётной стоимости.",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE usage_status <> 'provider_reported' OR cost_usd IS NULL) AS \"Неполные\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Без связи с вызовом",
+      "description": "Записи без корректного model_call_id.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE correlation_status = 'unmatched') AS \"Без связи\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Ошибки шлюза",
+      "description": "Ошибки, для которых LiteLLM сохранил spend-запись.",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE request_status = 'failure') AS \"Ошибки\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Токены из ответа провайдера",
+      "description": "Вход и выход, подтверждённые у источника до обработки в LiteLLM.",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT sum(input_tokens) AS \"Вход\", sum(output_tokens) AS \"Выход\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Неподтверждённые токены LiteLLM",
+      "description": "Токены, зафиксированные LiteLLM без подтверждения от провайдера.",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT sum(reported_input_tokens) FILTER (WHERE usage_status <> 'provider_reported') AS \"Вход\", sum(reported_output_tokens) FILTER (WHERE usage_status <> 'provider_reported') AS \"Выход\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Расчётная стоимость маршрутов",
+      "description": "Сумма известных значений, рассчитанных LiteLLM для рабочих маршрутов.",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT sum(cost_usd) FILTER (WHERE cost_kind = 'configured_route')::double precision AS \"USD\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "currencyUSD",
+          "decimals": 6,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Условная стоимость",
+      "description": "Сумма по заданному тарифу синтетического маршрута.",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT sum(cost_usd) FILTER (WHERE cost_kind = 'conditional_fixture')::double precision AS \"USD\"\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "unit": "currencyUSD",
+          "decimals": 6,
+          "noValue": "нет данных"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Детализация запросов LiteLLM",
+      "description": "До 250 последних записей в выбранном интервале. Поля job_id и trace_id открывают соответствующие записи.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 13
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "litellm-spend"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "litellm-spend"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT started_at AS \"Время (UTC)\", route AS \"Маршрут\", model AS \"Модель\",\n       request_status AS \"Статус запроса\", usage_status AS \"Источник токенов\",\n       input_tokens AS \"Вход\", output_tokens AS \"Выход\",\n       reported_input_tokens AS \"Вход LiteLLM\", reported_output_tokens AS \"Выход LiteLLM\",\n       cost_kind AS \"Тип стоимости\", cost_status AS \"Статус стоимости\", cost_usd::double precision AS \"USD\",\n       correlation_status AS \"Связь с вызовом\", job_id, trace_id, model_call_id, gateway_call_id, spend_id\nFROM observability.litellm_spend\nWHERE $__timeFilter(started_at)\n  AND (${route:sqlstring} = '*' OR route = ${route:sqlstring})\n  AND (${job_id:sqlstring} = '' OR job_id = ${job_id:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR trace_id = ${trace_id:sqlstring})\nORDER BY started_at DESC, spend_id DESC\nLIMIT 250",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время (UTC)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Маршрут"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Модель"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Статус запроса"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": {
+                        "text": "Успех"
+                      },
+                      "failure": {
+                        "text": "Ошибка"
+                      },
+                      "unknown": {
+                        "text": "Неизвестен"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Источник токенов"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "provider_reported": {
+                        "text": "Ответ провайдера"
+                      },
+                      "gateway_reported_unverified": {
+                        "text": "LiteLLM, не подтверждено"
+                      },
+                      "missing": {
+                        "text": "Нет данных"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Тип стоимости"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "conditional_fixture": {
+                        "text": "Условная"
+                      },
+                      "configured_route": {
+                        "text": "Рабочий маршрут"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Статус стоимости"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 175
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "gateway_calculated": {
+                        "text": "Расчёт LiteLLM"
+                      },
+                      "missing": {
+                        "text": "Нет данных"
+                      },
+                      "no_cost_recorded_on_failure": {
+                        "text": "Не учтена при ошибке"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "USD"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 6
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Связь с вызовом"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "correlated": {
+                        "text": "Есть"
+                      },
+                      "unmatched": {
+                        "text": "Нет"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "job_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Запросы хода",
+                    "url": "/d/litellm-spend-overview?${__url_time_range}&var-job_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 295
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Запросы трассы",
+                    "url": "/d/litellm-spend-overview?${__url_time_range}&var-trace_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "model_call_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 305
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gateway_call_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 305
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "spend_id"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 305
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "enablePagination": true,
+        "cellHeight": "sm"
+      }
+    }
+  ]
+}
