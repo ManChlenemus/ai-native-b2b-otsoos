@@ -7,9 +7,9 @@ import (
 	"flag"
 	"fmt"
 
-	"ai-native-b2b/sandbox"
-	"ai-native-b2b/sandbox/commandloop"
-	"ai-native-b2b/sandbox/internal/console"
+	"otsoos/sandbox"
+	"otsoos/sandbox/commandloop"
+	"otsoos/sandbox/internal/console"
 	"io"
 	"log"
 	"os"

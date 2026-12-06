@@ -40,7 +40,7 @@ func Open(ctx context.Context, docker *client.Client) (*Session, error) {
 	return OpenWithConfig(ctx, docker, DefaultConfig())
 }
 func OpenWithConfig(ctx context.Context, docker *client.Client, cfg Config) (*Session, error) {
-	cfg, err := cfg.resolve()
+	cfg, err := cfg.Resolve()
 	if err != nil {
 		return nil, err
 	}
@@ -97,3 +97,6 @@ func (s *Session) Close(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ShellName identifies the configured shell inside the running container.
+func (s *Session) ShellName() string { return s.config.Shell[0] }
