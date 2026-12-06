@@ -41,6 +41,18 @@ go run ./cmd/agent-shell -single-round "Выполни hostname и верни т
 
 Строка `model -> shell` показывает команду модели, а `tool -> model` — результат из контейнера. Сравни имя в `stdout` с финальным ответом. Флаг `-single-round` ограничивает модель одним раундом вызовов инструментов.
 
+## Подключение MCP к чату из WSL
+
+Подготовь локальные образы для серверов из `infra/mcp-demo/servers.example.json` и запусти шлюз с действующей конфигурацией ключей. [Сборка демо и Time MCP](superpowers/plans/2026-12-06-mcp-config-wsl.md#задача-5-приёмка-в-wsl-с-time-mcp)
+
+```bash
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
+go run ./cmd/agent-shell --interactive --mcp-config infra/mcp-demo/servers.example.json
+```
+
+В чате попроси «Через Time MCP узнай текущее время в Europe/Moscow». Терминал покажет полное имя `mcp_time__get_current_time`, а агент ответит по результату сервера. Команда `/debug` показывает результат инструмента. Чтобы применить изменения MCP-конфига, перезапусти CLI.
+
 ## Проверка запуска песочницы по необходимости
 
 Открой второе окно PowerShell и оставь в нём наблюдение:
