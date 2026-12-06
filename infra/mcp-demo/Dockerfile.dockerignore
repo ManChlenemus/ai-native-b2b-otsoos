@@ -5,6 +5,8 @@
 !cmd/mcp-demo/
 !cmd/mcp-demo/*.go
 !internal/
+!internal/mcp/
+!internal/mcp/*.go
 !internal/mcpdemo/
 !internal/mcpdemo/*.go
 !sandbox/

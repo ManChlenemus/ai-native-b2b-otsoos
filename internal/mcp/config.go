@@ -1,4 +1,4 @@
-package main
+package mcp
 
 import (
 	"encoding/json"
@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-type configuredServer struct {
+type Server struct {
 	ID      string
 	Image   string
 	Command []string
@@ -19,7 +19,7 @@ type configuredServer struct {
 
 var serverIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]*$")
 
-func loadServerConfig(filename string) ([]configuredServer, error) {
+func LoadConfig(filename string) ([]Server, error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return nil, fmt.Errorf("конфигурация MCP: %w", err)
@@ -46,7 +46,7 @@ func loadServerConfig(filename string) ([]configuredServer, error) {
 		return nil, fmt.Errorf("конфигурация MCP %q: servers должен быть непустым списком", filename)
 	}
 
-	servers := make([]configuredServer, 0, len(config.Servers))
+	servers := make([]Server, 0, len(config.Servers))
 	seen := make(map[string]bool, len(config.Servers))
 	for index, server := range config.Servers {
 		switch {
@@ -66,16 +66,16 @@ func loadServerConfig(filename string) ([]configuredServer, error) {
 			}
 			command = append(command, *arg)
 		}
-		servers = append(servers, configuredServer{ID: server.ID, Image: server.Image, Command: command})
+		servers = append(servers, Server{ID: server.ID, Image: server.Image, Command: command})
 		seen[server.ID] = true
 	}
 	return servers, nil
 }
 
-func parseCallArguments(value string) (json.RawMessage, error) {
+func ParseArguments(value string) (json.RawMessage, error) {
 	data := json.RawMessage(strings.TrimSpace(value))
 	if !json.Valid(data) || data[0] != '{' {
-		return nil, errors.New("--args ожидает один корректный JSON-объект")
+		return nil, errors.New("ожидался один корректный JSON-объект")
 	}
 	return data, nil
 }

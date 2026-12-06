@@ -1,4 +1,4 @@
-package main
+package mcp
 
 import (
 	"os"
@@ -8,16 +8,16 @@ import (
 	"testing"
 )
 
-func TestLoadServerConfig(t *testing.T) {
+func TestLoadConfig(t *testing.T) {
 	example := filepath.Join("..", "..", "infra", "mcp-demo", "servers.example.json")
-	got, err := loadServerConfig(example)
-	want := []configuredServer{
+	got, err := LoadConfig(example)
+	want := []Server{
 		{ID: "demo-a", Image: "otsoos/mcp-demo:local", Command: []string{"/usr/local/bin/mcp-demo", "serve"}},
 		{ID: "demo-b", Image: "otsoos/mcp-demo:local", Command: []string{"/usr/local/bin/mcp-demo", "serve"}},
 		{ID: "time", Image: "otsoos/mcp-time:local", Command: []string{"/app/.venv/bin/mcp-server-time", "--local-timezone", "UTC"}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("loadServerConfig(example) = %+v, %v", got, err)
+		t.Fatalf("LoadConfig(example) = %+v, %v", got, err)
 	}
 	const good = "{\"id\":\"demo-a\",\"image\":\"local:test\",\"command\":[\"/bin/server\",\"\"]}"
 	for _, tt := range []struct{ name, body, want string }{
@@ -41,28 +41,28 @@ func TestLoadServerConfig(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.body), 0600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := loadServerConfig(path)
+			got, err := LoadConfig(path)
 			if got != nil || err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("loadServerConfig(%s) = %+v, %v, want path and %q", tt.body, got, err, tt.want)
+				t.Fatalf("LoadConfig(%s) = %+v, %v, want path and %q", tt.body, got, err, tt.want)
 			}
 		})
 	}
 	missing := filepath.Join(t.TempDir(), "missing.json")
-	if _, err := loadServerConfig(missing); err == nil || !strings.Contains(err.Error(), missing) {
-		t.Fatalf("loadServerConfig(missing) error = %v", err)
+	if _, err := LoadConfig(missing); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("LoadConfig(missing) error = %v", err)
 	}
 }
 
-func TestParseCallArguments(t *testing.T) {
+func TestParseArguments(t *testing.T) {
 	for _, good := range []string{"{}", "{\"length\":0}", "{\"timezone\":\"Europe/Moscow\"}", "{\"large\":9007199254740993}"} {
-		got, err := parseCallArguments(good)
+		got, err := ParseArguments(good)
 		if err != nil || string(got) != good {
-			t.Errorf("parseCallArguments(%q) = %q, %v", good, got, err)
+			t.Errorf("ParseArguments(%q) = %q, %v", good, got, err)
 		}
 	}
 	for _, bad := range []string{"null", "[]", "8", "{\"length\":}", "{ } { }", ""} {
-		if _, err := parseCallArguments(bad); err == nil {
-			t.Errorf("parseCallArguments(%q) succeeded", bad)
+		if _, err := ParseArguments(bad); err == nil {
+			t.Errorf("ParseArguments(%q) succeeded", bad)
 		}
 	}
 }

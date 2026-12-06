@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"otsoos/internal/mcp"
 )
 
 const catalogInit = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n"
@@ -24,7 +26,7 @@ type catalogFixture struct {
 	closeErr map[string]error
 }
 
-func (f *catalogFixture) launch(_ context.Context, server configuredServer, _ io.Writer, exchange func(io.Reader, io.Writer) error) error {
+func (f *catalogFixture) launch(_ context.Context, server mcp.Server, _ io.Writer, exchange func(io.Reader, io.Writer) error) error {
 	f.opened = append(f.opened, server.ID)
 	if err := f.openErr[server.ID]; err != nil {
 		return err
@@ -62,7 +64,7 @@ func TestRunConfiguredCommandValidation(t *testing.T) {
 }
 
 func TestRunCatalogList(t *testing.T) {
-	servers := []configuredServer{{ID: "demo-a"}, {ID: "demo-b"}}
+	servers := []mcp.Server{{ID: "demo-a"}, {ID: "demo-b"}}
 	for _, tt := range []struct {
 		name, first, second, want, diagnostic string
 		closeFirst                            bool
@@ -90,7 +92,7 @@ func TestRunCatalogList(t *testing.T) {
 }
 
 func TestRunCatalogCall(t *testing.T) {
-	servers := []configuredServer{{ID: "missing"}, {ID: "demo-a"}, {ID: "demo-b"}, {ID: "later"}}
+	servers := []mcp.Server{{ID: "missing"}, {ID: "demo-a"}, {ID: "demo-b"}, {ID: "later"}}
 	for _, tt := range []struct {
 		name, target, reply, wantOut, wantError string
 		cleanupFailure                          bool
@@ -141,7 +143,7 @@ func TestRunCatalogCall(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var opened []string
-		launch := func(_ context.Context, server configuredServer, _ io.Writer, _ func(io.Reader, io.Writer) error) error {
+		launch := func(_ context.Context, server mcp.Server, _ io.Writer, _ func(io.Reader, io.Writer) error) error {
 			opened = append(opened, server.ID)
 			cancel()
 			return context.Canceled
@@ -165,7 +167,7 @@ func TestRunCatalogResultOutput(t *testing.T) {
 			response := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":%s}\n", tt.result)
 			f := catalogFixture{replies: map[string]string{"test": catalogInit + catalogList + response}}
 			var out, diag bytes.Buffer
-			err := runCatalog(context.Background(), []configuredServer{{ID: "test"}}, "mcp_test__get_challenge", json.RawMessage("{}"), true, f.launch, &out, &diag)
+			err := runCatalog(context.Background(), []mcp.Server{{ID: "test"}}, "mcp_test__get_challenge", json.RawMessage("{}"), true, f.launch, &out, &diag)
 			if err != nil || out.String() != tt.want || !strings.Contains(diag.String(), "[test] server -> client") {
 				t.Fatalf("stdout %q, stderr %q, error %v", &out, &diag, err)
 			}

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"otsoos/internal/mcp"
 	"otsoos/internal/mcpdemo"
 	"otsoos/sandbox"
 )
@@ -34,7 +35,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) > 0 && (args[0] == "list" || args[0] == "call") {
 		signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
 		defer stop()
-		return runConfiguredCommand(signalCtx, args, runConfiguredDocker, stdout, stderr)
+		return runConfiguredCommand(signalCtx, args, mcp.RunDocker, stdout, stderr)
 	}
 
 	flags := flag.NewFlagSet("mcp-demo", flag.ContinueOnError)

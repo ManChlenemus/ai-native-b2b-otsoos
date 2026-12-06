@@ -2,6 +2,7 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/mcp-demo ./cmd/mcp-demo
+COPY internal/mcp ./internal/mcp
 COPY internal/mcpdemo ./internal/mcpdemo
 COPY sandbox ./sandbox
 COPY shell ./shell

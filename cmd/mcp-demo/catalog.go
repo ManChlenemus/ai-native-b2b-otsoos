@@ -7,14 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 
+	"otsoos/internal/mcp"
 	"otsoos/internal/mcpdemo"
 )
 
-type configuredExchange func(ctx context.Context, server configuredServer, stderr io.Writer, exchange func(fromServer io.Reader, toServer io.Writer) error) error
-
-func runConfiguredCommand(ctx context.Context, args []string, launch configuredExchange, stdout io.Writer, stderr io.Writer) error {
+func runConfiguredCommand(ctx context.Context, args []string, launch mcp.Exchange, stdout io.Writer, stderr io.Writer) error {
 	flags := flag.NewFlagSet("mcp-demo "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	config := flags.String("config", "", "путь к JSON-конфигурации серверов")
@@ -44,18 +42,18 @@ func runConfiguredCommand(ctx context.Context, args []string, launch configuredE
 	if *config == "" {
 		return errors.New("укажите файл конфигурации через --config")
 	}
-	params, err := parseCallArguments(arguments)
+	params, err := mcp.ParseArguments(arguments)
 	if err != nil {
-		return err
+		return fmt.Errorf("--args: %w", err)
 	}
-	servers, err := loadServerConfig(*config)
+	servers, err := mcp.LoadConfig(*config)
 	if err != nil {
 		return err
 	}
 	return runCatalog(ctx, servers, toolName, params, *trace, launch, stdout, stderr)
 }
 
-func runCatalog(ctx context.Context, servers []configuredServer, toolName string, arguments json.RawMessage, trace bool, launch configuredExchange, stdout io.Writer, stderr io.Writer) error {
+func runCatalog(ctx context.Context, servers []mcp.Server, toolName string, arguments json.RawMessage, trace bool, launch mcp.Exchange, stdout io.Writer, stderr io.Writer) error {
 	var traceOutput io.Writer
 	if trace {
 		traceOutput = stderr
@@ -66,7 +64,7 @@ func runCatalog(ctx context.Context, servers []configuredServer, toolName string
 			return err
 		}
 		var names []string
-		var result mcpdemo.CallResult
+		var output string
 		var selected bool
 		err := launch(ctx, server, stderr, func(in io.Reader, out io.Writer) error {
 			client := mcpdemo.NewClient(in, out, traceOutput, server.ID)
@@ -93,17 +91,12 @@ func runCatalog(ctx context.Context, servers []configuredServer, toolName string
 				return nil
 			}
 			selected = true
-			result, err = client.CallTool(original, arguments)
+			result, err := client.CallTool(original, arguments)
 			if err != nil {
 				return err
 			}
-			if result.IsError {
-				if text, ok := toolText(result.Content); ok && text != "" {
-					return errors.New(text)
-				}
-				return fmt.Errorf("инструмент вернул isError: true: %s", result.Raw)
-			}
-			return nil
+			output, err = mcp.FormatResult(result)
+			return err
 		})
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("[%s] %w", server.ID, errors.Join(ctxErr, err))
@@ -112,7 +105,8 @@ func runCatalog(ctx context.Context, servers []configuredServer, toolName string
 			if err != nil {
 				return fmt.Errorf("[%s] %s: %w", server.ID, toolName, err)
 			}
-			return writeToolResult(stdout, result)
+			_, err := fmt.Fprintln(stdout, output)
+			return err
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "[%s] %v\n", server.ID, err)
@@ -135,35 +129,4 @@ func runCatalog(ctx context.Context, servers []configuredServer, toolName string
 		return fmt.Errorf("инструмент %s не найден", toolName)
 	}
 	return nil
-}
-
-func writeToolResult(out io.Writer, result mcpdemo.CallResult) error {
-	if result.StructuredContent != nil {
-		_, err := fmt.Fprintln(out, string(result.StructuredContent))
-		return err
-	}
-	if text, ok := toolText(result.Content); ok {
-		_, err := fmt.Fprintln(out, text)
-		return err
-	}
-	_, err := fmt.Fprintln(out, string(result.Raw))
-	return err
-}
-
-func toolText(content []json.RawMessage) (string, bool) {
-	if len(content) == 0 {
-		return "", false
-	}
-	var texts []string
-	for _, raw := range content {
-		var block struct {
-			Type string  `json:"type"`
-			Text *string `json:"text"`
-		}
-		if err := json.Unmarshal(raw, &block); err != nil || block.Type != "text" || block.Text == nil {
-			return "", false
-		}
-		texts = append(texts, *block.Text)
-	}
-	return strings.Join(texts, "\n"), true
 }
