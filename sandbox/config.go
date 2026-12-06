@@ -9,6 +9,7 @@ import (
 )
 
 type Config struct {
+	WorkspaceDir   string         `json:"-"`
 	Profile        string         `json:"profile"`
 	Image          string         `json:"image"`
 	Shell          shell.Launcher `json:"shell"`

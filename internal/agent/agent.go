@@ -50,6 +50,7 @@ type Agent struct {
 	Model    Model
 	Tools    []Tool
 	MaxSteps int
+	Record   func(Message) error
 }
 
 // Run appends to a private copy so callers retain ownership of their history.
@@ -93,7 +94,13 @@ func (a *Agent) Run(ctx context.Context, history []Message) ([]Message, error) {
 			}
 			seen[call.ID] = true
 		}
-		messages = append(messages, reply)
+		msg := reply
+		if a.Record != nil {
+			if err := a.Record(msg); err != nil {
+				return messages, err
+			}
+		}
+		messages = append(messages, msg)
 		if len(reply.ToolCalls) == 0 {
 			return messages, nil
 		}
@@ -126,7 +133,13 @@ func (a *Agent) Run(ctx context.Context, history []Message) ([]Message, error) {
 				payload.Error = toolErr.Error()
 			}
 			encoded, _ := json.Marshal(payload)
-			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: string(encoded)})
+			msg := Message{Role: "tool", ToolCallID: call.ID, Content: string(encoded)}
+			if a.Record != nil {
+				if err := a.Record(msg); err != nil {
+					return messages, err
+				}
+			}
+			messages = append(messages, msg)
 		}
 	}
 	return messages, fmt.Errorf("agent step limit reached: %d", limit)
