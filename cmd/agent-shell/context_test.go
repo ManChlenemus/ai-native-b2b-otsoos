@@ -68,3 +68,42 @@ func TestManyToolRoundsFitSmallWindow(t *testing.T) {
 		t.Fatal("original history changed")
 	}
 }
+
+type countedNotes struct {
+	notesModel
+	calls int
+}
+
+func (m *countedNotes) Complete(ctx context.Context, msg []agent.Message, tools []agent.Definition) (agent.Message, error) {
+	m.calls++
+	return m.notesModel.Complete(ctx, msg, tools)
+}
+
+func TestCompactionLeavesHeadroomAndReusesToolNotes(t *testing.T) {
+	model := &countedNotes{notesModel: notesModel{t, 5000}}
+	window := contextWindow{budget: 5000, model: model}
+	history := []agent.Message{{Role: "system", Content: "rules"}}
+	for i := 0; i < 12; i++ {
+		history = append(history, agent.Message{Role: "user", Content: fmt.Sprintf("Old turn %d. ", i) + strings.Repeat("layout ", 40)}, agent.Message{Role: "assistant", Content: "Recorded"})
+	}
+	history = append(history, agent.Message{Role: "user", Content: "Latest requirements: XLSX by Friday"})
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprint(i)
+		history = append(history, agent.Message{Role: "assistant", ToolCalls: []agent.ToolCall{{ID: id, Type: "function", Function: agent.FunctionCall{Name: "web_search", Arguments: `{"query":"weather"}`}}}}, agent.Message{Role: "tool", ToolCallID: id, Content: strings.Repeat("source observation ", 260)})
+	}
+	out, err := window.build(context.Background(), history, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.covered != 25 || estimate(out, nil) > 3500 {
+		t.Fatalf("no headroom: covered=%d size=%d", window.covered, estimate(out, nil))
+	}
+	count := model.calls
+	again, err := window.build(context.Background(), history, nil, false)
+	if err != nil || model.calls != count || estimate(again, nil) != estimate(out, nil) {
+		t.Fatalf("summary rebuilt: before=%d after=%d err=%v", count, model.calls, err)
+	}
+	if !strings.Contains(fmt.Sprint(again), "XLSX by Friday") || again[len(again)-1].ToolCallID != "4" {
+		t.Fatal("lost current request or newest tool exchange")
+	}
+}

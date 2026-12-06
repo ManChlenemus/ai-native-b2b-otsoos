@@ -14,6 +14,14 @@ services:
     depends_on:
       database:
         condition: service_healthy
+  search:
+    image: searxng/searxng@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      SEARXNG_SECRET: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+    volumes:
+      - ./infra/searxng/settings.yml:/etc/searxng/settings.yml:ro
   database:
     image: postgres:17-alpine
     environment:

@@ -70,13 +70,19 @@ type visibleTool struct {
 func (t visibleTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	name := t.Definition().Function.Name
 	detail := name
-	var request struct{ Command, Query string }
+	var request struct{ Command, Query, URL string }
 	_ = json.Unmarshal(args, &request)
 	if name == "shell" {
 		detail = "shell · " + request.Command
 	}
 	if name == "search_chat_history" {
 		detail = "Поиск по истории · " + request.Query
+	}
+	if name == "web_search" {
+		detail = "Поиск в интернете · " + request.Query
+	}
+	if name == "read_web_page" {
+		detail = "Читаю страницу · " + request.URL
 	}
 	t.ui.status("◌ " + detail)
 	result, err := t.Tool.Execute(ctx, args)
