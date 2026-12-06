@@ -65,7 +65,7 @@ func (c *Client) ListTools() ([]ToolDefinition, error) {
 	for {
 		var page struct {
 			Tools      []ToolDefinition `json:"tools"`
-			NextCursor string           `json:"nextCursor"`
+			NextCursor *string          `json:"nextCursor"`
 		}
 		if err := c.request("tools/list", params, &page); err != nil {
 			return nil, err
@@ -80,14 +80,14 @@ func (c *Client) ListTools() ([]ToolDefinition, error) {
 			names[tool.Name] = true
 		}
 		tools = append(tools, page.Tools...)
-		if page.NextCursor == "" {
+		if page.NextCursor == nil {
 			return tools, nil
 		}
-		if cursors[page.NextCursor] {
+		if cursors[*page.NextCursor] {
 			return nil, errors.New("tools/list: сервер повторил курсор")
 		}
-		cursors[page.NextCursor] = true
-		params = map[string]string{"cursor": page.NextCursor}
+		cursors[*page.NextCursor] = true
+		params = map[string]string{"cursor": *page.NextCursor}
 	}
 }
 

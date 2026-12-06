@@ -127,7 +127,10 @@ func (r *childReady) Write(data []byte) (int, error) {
 
 func demoChild(mode string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestDemoChild$")
-	cmd.Env = append(cmd.Environ(), "OTSOOS_MCP_DEMO_TEST_CHILD="+mode)
+	// The race runtime normally waits one second before exit, competing with
+	// the production shutdown grace period when the test binary is the server.
+	cmd.Env = append(cmd.Environ(), "OTSOOS_MCP_DEMO_TEST_CHILD="+mode,
+		"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	return cmd
 }
 

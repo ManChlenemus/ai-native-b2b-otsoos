@@ -41,6 +41,7 @@ func TestConfiguredDockerIntegration(t *testing.T) {
 	absent := server("missing", missingImage, "/usr/local/bin/mcp-demo", "serve")
 	demoA := server("demo-a", dockerDemoImage, "/usr/local/bin/mcp-demo", "serve")
 	demoB := server("demo-b", dockerDemoImage, "/usr/local/bin/mcp-demo", "serve")
+	slow := server("slow", dockerDemoImage, "/bin/sh", "-c", "sleep 6; exec /usr/local/bin/mcp-demo serve")
 	hang := server("hang", dockerDemoImage, "/bin/sh", "-c", "exec sleep 60")
 
 	for _, tt := range []struct {
@@ -52,6 +53,7 @@ func TestConfiguredDockerIntegration(t *testing.T) {
 		{"call after missing image", "call", "{\"length\":8}", "mcp_demo-b__get_challenge", "^[0-9]{8}\n$", "[missing]", []map[string]any{absent, demoA, demoB}, 2, false, false},
 		{"list after missing image", "list", "", "", "^mcp_demo-a__get_challenge\nmcp_demo-b__get_challenge\n$", "[missing]", []map[string]any{absent, demoA, demoB}, 2, false, false},
 		{"tool error", "call", "{\"length\":0}", "mcp_demo-b__get_challenge", "^$", "\"isError\":true", []map[string]any{demoA, demoB}, 2, true, false},
+		{"slow initialize", "list", "", "", "^mcp_slow__get_challenge\n$", "[slow]", []map[string]any{slow}, 1, false, false},
 		{"only missing image", "list", "", "", "^$", "[missing]", []map[string]any{absent}, 0, true, false},
 		{"cancel exchange", "list", "", "", "^$", "[hang]", []map[string]any{hang, demoB}, 1, true, true},
 	} {

@@ -206,3 +206,47 @@ func TestClientCallToolResults(t *testing.T) {
 		}
 	}
 }
+
+func TestClientPassesEmptyCursor(t *testing.T) {
+	const first = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[],\"nextCursor\":\"\"}}\n"
+	const second = "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"second_page\"}]}}\n"
+	var outbound bytes.Buffer
+	client := NewClient(strings.NewReader(initResponse+"\n"+first+second), &outbound, nil, "")
+	if _, err := client.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := client.ListTools()
+	if err != nil || len(tools) != 1 || tools[0].Name != "second_page" ||
+		!strings.Contains(outbound.String(), "\"cursor\":\"\"") {
+		t.Fatalf("tools = %+v, written = %s, error = %v", tools, &outbound, err)
+	}
+}
+
+func TestClientReadsLargeFrames(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		size      int
+		oversized bool
+	}{
+		{"base64", 96 * 1024, false},
+		{"over limit", 8 * 1024 * 1024, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := "{\"content\":[{\"type\":\"image\",\"data\":\"" + strings.Repeat("A", tt.size) + "\",\"mimeType\":\"image/png\"}]}"
+			response := initResponse + "\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":" + payload + "}\n"
+			var outbound bytes.Buffer
+			client := NewClient(strings.NewReader(response), &outbound, nil, "")
+			if _, err := client.Initialize(); err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.CallTool("image", json.RawMessage("{}"))
+			if tt.oversized {
+				if err == nil || !strings.Contains(err.Error(), "8 МиБ") {
+					t.Fatalf("expected frame size error, got %v", err)
+				}
+			} else if err != nil || string(result.Raw) != payload {
+				t.Fatalf("wanted complete payload of %d bytes, got %d bytes, error %v", len(payload), len(result.Raw), err)
+			}
+		})
+	}
+}

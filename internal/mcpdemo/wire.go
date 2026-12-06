@@ -15,11 +15,13 @@ const (
 	challengeName   = "get_challenge"
 	defaultLength   = 6
 	maxLength       = 64
+	maxMCPFrameSize = 8 * 1024 * 1024
 )
 
 var (
 	errMalformedJSON  = errors.New("некорректный JSON")
 	errInvalidMessage = errors.New("ожидался объект JSON-RPC")
+	errFrameTooLarge  = errors.New("сообщение MCP превышает 8 МиБ")
 )
 
 type message struct {
@@ -72,7 +74,7 @@ func newWire(in io.Reader, out io.Writer) *wire {
 
 // read returns the original frame without its newline, valid until the next read.
 func (w *wire) read() (message, []byte, error) {
-	line, err := w.in.ReadSlice('\n')
+	line, err := w.readFrame()
 	if err != nil {
 		if err == io.EOF && len(line) != 0 {
 			err = io.ErrUnexpectedEOF
@@ -89,6 +91,24 @@ func (w *wire) read() (message, []byte, error) {
 		return msg, raw, errInvalidMessage
 	}
 	return msg, raw, nil
+}
+
+// readFrame keeps the common small-frame path allocation-free and bounds larger frames.
+func (w *wire) readFrame() ([]byte, error) {
+	first, err := w.in.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return first, err
+	}
+	line := bytes.Clone(first)
+	for err == bufio.ErrBufferFull {
+		var part []byte
+		part, err = w.in.ReadSlice('\n')
+		if len(line)+len(part) > maxMCPFrameSize {
+			return nil, errFrameTooLarge
+		}
+		line = append(line, part...)
+	}
+	return line, err
 }
 
 func (w *wire) write(msg message) ([]byte, error) {

@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	dockerDemoImage     = "otsoos/mcp-demo:local"
-	dockerSetupTimeout  = 15 * time.Second
-	dockerRemoveTimeout = 10 * time.Second
-	mcpExchangeTimeout  = 5 * time.Second
+	dockerDemoImage           = "otsoos/mcp-demo:local"
+	dockerSetupTimeout        = 15 * time.Second
+	dockerRemoveTimeout       = 10 * time.Second
+	mcpExchangeTimeout        = 5 * time.Second
+	configuredExchangeTimeout = 15 * time.Second
 )
 
 func runDockerDemo(ctx context.Context, cfg sandbox.Config, command sandbox.Command, length int, trace bool, stdout, stderr io.Writer) error {
@@ -30,7 +31,7 @@ func runDockerDemo(ctx context.Context, cfg sandbox.Config, command sandbox.Comm
 		traceOutput = stderr
 	}
 	var code string
-	err := runDockerExchange(ctx, cfg, command, "", stderr, func(fromServer io.Reader, toServer io.Writer) error {
+	err := runDockerExchange(ctx, cfg, command, "", mcpExchangeTimeout, stderr, func(fromServer io.Reader, toServer io.Writer) error {
 		var err error
 		code, err = mcpdemo.RunClient(fromServer, toServer, length, stderr, traceOutput)
 		return err
@@ -48,10 +49,10 @@ func runDockerDemo(ctx context.Context, cfg sandbox.Config, command sandbox.Comm
 func runConfiguredDocker(ctx context.Context, server configuredServer, stderr io.Writer, exchange func(io.Reader, io.Writer) error) error {
 	cfg := sandbox.DefaultConfig()
 	cfg.Image = server.Image
-	return runDockerExchange(ctx, cfg, sandbox.Command{Args: server.Command}, server.ID, stderr, exchange)
+	return runDockerExchange(ctx, cfg, sandbox.Command{Args: server.Command}, server.ID, configuredExchangeTimeout, stderr, exchange)
 }
 
-func runDockerExchange(ctx context.Context, cfg sandbox.Config, command sandbox.Command, serverID string, stderr io.Writer, exchange func(io.Reader, io.Writer) error) error {
+func runDockerExchange(ctx context.Context, cfg sandbox.Config, command sandbox.Command, serverID string, exchangeTimeout time.Duration, stderr io.Writer, exchange func(io.Reader, io.Writer) error) error {
 	cfg.TimeoutSeconds = int(dockerSetupTimeout / time.Second)
 	setupCtx, cancelSetup := context.WithTimeout(ctx, dockerSetupTimeout)
 	session, err := sandbox.Create(setupCtx, cfg)
@@ -68,7 +69,7 @@ func runDockerExchange(ctx context.Context, cfg sandbox.Config, command sandbox.
 		prefix = "[" + serverID + "] "
 	}
 	fmt.Fprintf(stderr, "Контейнер MCP %s%s\n", prefix, session.ID())
-	result, runErr := session.RunStream(ctx, command, mcpExchangeTimeout, exchange)
+	result, runErr := session.RunStream(ctx, command, exchangeTimeout, exchange)
 
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), dockerRemoveTimeout)
 	cleanupErr := session.Close(cleanupCtx)

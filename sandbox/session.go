@@ -81,7 +81,7 @@ func OpenWithConfig(ctx context.Context, docker *client.Client, cfg Config) (*Se
 	if _, err := docker.ContainerStart(ctx, s.id, client.ContainerStartOptions{}); err != nil {
 		startErr := fmt.Errorf("start sandbox: %w", err)
 		if cleanupErr := s.Close(context.WithoutCancel(ctx)); cleanupErr != nil {
-			return nil, errors.Join(startErr, fmt.Errorf("remove sandbox after startup failure: %w", cleanupErr))
+			return nil, errors.Join(startErr, fmt.Errorf("remove sandbox %s after startup failure: %w", s.id, cleanupErr))
 		}
 		return nil, startErr
 	}
@@ -96,7 +96,7 @@ func (s *Session) Close(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, err := s.docker.ContainerRemove(ctx, s.id, client.ContainerRemoveOptions{Force: true})
+	_, err := s.docker.ContainerRemove(ctx, s.id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	if err != nil && !errors.Is(err, errdefs.ErrNotFound) {
 		return err
 	}

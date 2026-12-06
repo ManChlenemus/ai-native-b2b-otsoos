@@ -42,6 +42,9 @@ func TestOpenWithConfigFailures(t *testing.T) {
 				if r.URL.Query().Get("force") != "1" && r.URL.Query().Get("force") != "true" {
 					t.Errorf("expected forced rollback, query = %s", r.URL.RawQuery)
 				}
+				if r.URL.Query().Get("v") != "1" && r.URL.Query().Get("v") != "true" {
+					t.Errorf("rollback must remove anonymous volumes, query = %s", r.URL.RawQuery)
+				}
 				w.WriteHeader(http.StatusInternalServerError)
 				fmt.Fprint(w, `{"message":"remove failed"}`)
 			default:
@@ -51,7 +54,8 @@ func TestOpenWithConfigFailures(t *testing.T) {
 		})
 
 		session, err := OpenWithConfig(context.Background(), docker, DefaultConfig())
-		if session != nil || err == nil || !strings.Contains(err.Error(), "start failed") || !strings.Contains(err.Error(), "remove failed") {
+		if session != nil || err == nil || !strings.Contains(err.Error(), "start failed") || !strings.Contains(err.Error(), "remove failed") ||
+			!strings.Contains(err.Error(), "test-container") {
 			t.Fatalf("session = %v, err = %v, want start and cleanup errors", session, err)
 		}
 	})
