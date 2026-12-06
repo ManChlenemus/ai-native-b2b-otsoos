@@ -1,11 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
+
+	"otsoos/internal/observability"
 )
 
 type modelFunc func(context.Context, []Message, []Definition) (Message, error)
@@ -89,5 +94,77 @@ func TestCancelledRunDoesNotCallModel(t *testing.T) {
 	a := Agent{Model: model}
 	if _, err := a.Run(ctx, nil); err != context.Canceled || model.calls != 0 {
 		t.Fatalf("expected cancellation before model request, got calls=%d error=%v", model.calls, err)
+	}
+}
+
+type failingTool struct {
+	execute func() error
+}
+
+func (f failingTool) Definition() Definition { return (&recordingTool{}).Definition() }
+
+func (f failingTool) Execute(context.Context, json.RawMessage) (string, error) {
+	return "", f.execute()
+}
+
+func TestToolOutcomeIsIndependentOfAgentRun(t *testing.T) {
+	const private = "tool_private_marker"
+	for _, tc := range []struct {
+		name, tool, arguments, outcome, code string
+		execute, cancel                      bool
+		err                                  error
+	}{
+		{"unknown", private, `{}`, "rejected", "tool_unknown", false, false, nil},
+		{"invalid JSON", "record", `{` + private, "rejected", "tool_invalid_arguments", false, false, nil},
+		{"execution error", "record", `{}`, "error", "tool_failed", true, false, fmt.Errorf("tool error: %s", private)},
+		{"deadline", "record", `{}`, "timeout", "deadline_exceeded", true, false, fmt.Errorf("%s: %w", private, context.DeadlineExceeded)},
+		{"cancellation", "record", `{}`, "canceled", "canceled", true, true, fmt.Errorf("%s: %w", private, context.Canceled)},
+		{"cancellation with opaque tool error", "record", `{}`, "canceled", "canceled", true, true, fmt.Errorf("tool error: %s", private)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls, executions := 0, 0
+			model := modelFunc(func(_ context.Context, history []Message, _ []Definition) (Message, error) {
+				calls++
+				if calls == 1 {
+					return Message{Role: "assistant", ToolCalls: []ToolCall{{ID: private, Type: "function", Function: FunctionCall{Name: tc.tool, Arguments: tc.arguments}}}}, nil
+				}
+				if len(history) != 2 || !strings.Contains(history[1].Content, `"status":"error"`) {
+					t.Errorf("expected tool error in model history: %+v", history)
+				}
+				return Message{Role: "assistant", Content: "done"}, nil
+			})
+			tool := failingTool{execute: func() error {
+				executions++
+				if tc.cancel {
+					cancel()
+				}
+				return tc.err
+			}}
+			runner := Agent{Model: model, Tools: []Tool{tool}, Recorder: &observability.Recorder{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}}
+			_, err := runner.Run(ctx, nil)
+			if tc.cancel && err != context.Canceled || !tc.cancel && err != nil || (executions == 1) != tc.execute {
+				t.Fatalf("unexpected executions or run outcome: %d, %v", executions, err)
+			}
+			if strings.Contains(logs.String(), private) {
+				t.Fatalf("payload present in telemetry: %s", logs.String())
+			}
+			decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+			var toolEvent, runEvent map[string]any
+			if err := decoder.Decode(&toolEvent); err != nil {
+				t.Fatal(err)
+			}
+			if err := decoder.Decode(&runEvent); err != nil {
+				t.Fatal(err)
+			}
+			if toolEvent["event"] != "tool.call" || toolEvent["outcome"] != tc.outcome || toolEvent["error_code"] != tc.code {
+				t.Errorf("unexpected tool event: %v", toolEvent)
+			}
+			if runEvent["event"] != "agent.run" || (runEvent["outcome"] == "canceled") != tc.cancel || !tc.cancel && runEvent["outcome"] != "ok" {
+				t.Errorf("unexpected run event: %v", runEvent)
+			}
+		})
 	}
 }

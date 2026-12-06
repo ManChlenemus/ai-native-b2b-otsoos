@@ -1,0 +1,22 @@
+services:
+  collector:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0
+    command: [--config=/etc/collector.yaml]
+    volumes:
+      - ./collector.yaml:/etc/collector.yaml:ro
+    ports:
+      - '127.0.0.1:4318:4318'
+    networks: [default, observability-access]
+    depends_on:
+      - jaeger
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    command: [--config=/etc/jaeger.yaml]
+    volumes:
+      - ./jaeger.yaml:/etc/jaeger.yaml:ro
+    ports:
+      - '127.0.0.1:16686:16686'
+    networks: [default, observability-access]
+
+networks:
+  observability-access:
