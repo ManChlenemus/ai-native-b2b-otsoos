@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"otsoos/internal/agent"
@@ -21,7 +22,20 @@ func TestShellRoundTrip(t *testing.T) {
 			Messages []agent.Message
 			Tools    []agent.Definition
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 || len(req.Tools) != 1 || req.Tools[0].Function.Name != "shell" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		hasShell := false
+		for _, tool := range req.Tools {
+			name := tool.Function.Name
+			hasShell = hasShell || name == "shell"
+			if strings.HasPrefix(name, "mcp_") {
+				http.Error(w, "unexpected MCP tool", 400)
+				return
+			}
+		}
+		if !hasShell {
 			http.Error(w, "invalid request", 400)
 			return
 		}

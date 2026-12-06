@@ -18,6 +18,18 @@ Go-агент с LiteLLM, файловыми инструментами, пес�
 
 Скрипт поднимет LiteLLM и SearXNG, дождётся готовности и откроет интерактивный чат `main`. Для отдельного чата: `./start.ps1 -Chat work`. Команда `/help` показывает возможности, `/exit` завершает CLI. Этот режим хранит собственные именованные чаты и файлы, без общей очереди Telegram.
 
+## Подключение MCP к чату из WSL
+
+Подготовь локальные образы для серверов из `infra/mcp-demo/servers.example.json` и запусти шлюз с действующей конфигурацией ключей. [Сборка демо и Time MCP](docs/superpowers/plans/2026-12-06-mcp-config-wsl.md#задача-5-приёмка-в-wsl-с-time-mcp)
+
+```bash
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
+go run ./cmd/agent-shell --backend local --interactive --mcp-config infra/mcp-demo/servers.example.json
+```
+
+В чате попроси «Через Time MCP узнай текущее время в Europe/Moscow». Терминал покажет полное имя `mcp_time__get_current_time`, а агент ответит по результату сервера. Команда `/debug` показывает результат инструмента. Чтобы применить изменения MCP-конфига, перезапусти CLI.
+
 ## Общий диалог CLI и Telegram
 
 Сначала останови ранее запущенный экземпляр этого Telegram-бота. Один и тот же токен бота нельзя одновременно использовать в двух процессах с `getUpdates`.

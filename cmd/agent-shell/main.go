@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 
 	"otsoos/internal/agent"
 	"otsoos/internal/filetool"
 	"otsoos/internal/gateway"
+	"otsoos/internal/mcp"
 	"otsoos/internal/shelltool"
 	"otsoos/internal/webtool"
 	"otsoos/sandbox"
@@ -106,20 +108,33 @@ func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singl
 	return runChat(ctx, prompt, profile, sessionID, singleRound, limit, reserve, nil)
 }
 func runChat(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner) (err error) {
+	return runChatWithMCP(ctx, prompt, profile, sessionID, singleRound, limit, reserve, input, mcpChatOptions{})
+}
+func runChatWithMCP(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, options mcpChatOptions) error {
+	if options.exchange == nil {
+		options.exchange = mcp.RunDocker
+	}
+	if options.stderr == nil {
+		options.stderr = os.Stderr
+	}
+	catalog, err := loadMCPCatalog(ctx, options)
+	if err != nil {
+		return err
+	}
 	var ui *consoleUI
 	if input != nil {
 		ui = newConsoleUI()
 	}
 	next := sessionID
 	for {
-		err = runChatSession(ctx, prompt, profile, next, singleRound, limit, reserve, input, &next, ui)
+		err = runChatSession(ctx, prompt, profile, next, singleRound, limit, reserve, input, &next, ui, catalog, options)
 		if !errors.Is(err, errSwitchChat) {
 			return err
 		}
 		prompt = ""
 	}
 }
-func runChatSession(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, next *string, ui *consoleUI) (err error) {
+func runChatSession(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, next *string, ui *consoleUI, catalog []mcp.Entry, mcpOptions mcpChatOptions) (err error) {
 
 	if reserve < 1 || limit <= reserve {
 		return fmt.Errorf("context-window must exceed positive response-tokens")
@@ -214,6 +229,7 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 			history = append(history, msg)
 		}
 	}
+	mcpTools := registerMCPTools(catalog, runner.Tools, mcpOptions)
 	if ui != nil {
 		ui.header(sessionID, len(savedFacts))
 	}
@@ -281,6 +297,7 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 		if sessionID != "" {
 			runner.Tools = append(runner.Tools, historySearch{archive: append([]agent.Message(nil), history[1:]...)})
 		}
+		runner.Tools = append(runner.Tools, mcpTools...)
 		if ui != nil {
 			for i, t := range runner.Tools {
 				runner.Tools[i] = visibleTool{Tool: t, ui: ui}
@@ -333,6 +350,7 @@ func main() {
 	remember := flag.String("remember", "", "add or update a shared fact by key")
 	forget := flag.String("forget", "", "delete a shared fact by key")
 	list := flag.Bool("facts", false, "list shared facts")
+	mcpConfig := flag.String("mcp-config", "", "JSON configuration for MCP servers")
 	flag.Parse()
 	if *backend == "service" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -349,7 +367,11 @@ func main() {
 	}
 	prompt := strings.Join(flag.Args(), " ")
 	actions := 0
+	options := mcpChatOptions{}
 	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "mcp-config" {
+			options.configPath = mcpConfig
+		}
 		if f.Name == "remember" || f.Name == "forget" || (f.Name == "facts" && *list) {
 			actions++
 		}
@@ -382,7 +404,7 @@ func main() {
 	if prompt == "" && !*interactive {
 		prompt = "Run hostname in the sandbox and tell me the exact value it returned."
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var input *bufio.Scanner
 	if *interactive {
@@ -390,7 +412,7 @@ func main() {
 		input.Buffer(make([]byte, 4096), 1<<20)
 		go func() { <-ctx.Done(); os.Stdin.Close() }()
 	}
-	if err := runChat(ctx, prompt, *profile, *session, *singleRound, *limit, *reserve, input); err != nil {
+	if err := runChatWithMCP(ctx, prompt, *profile, *session, *singleRound, *limit, *reserve, input, options); err != nil {
 		if input != nil {
 			newConsoleUI().failure(err)
 		} else {
