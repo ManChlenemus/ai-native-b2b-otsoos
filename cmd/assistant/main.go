@@ -59,7 +59,16 @@ func run(ctx context.Context, mode, serviceOutput string) error {
 		}
 		client := &gateway.Client{BaseURL: baseURL, APIKey: key, Model: "assistant"}
 		core := &agent.Agent{Model: client, Tools: []agent.Tool{&demotool.Challenge{}}}
-		return cli.Run(ctx, os.Stdin, os.Stdout, os.Stderr, cli.NewLocal(core))
+		var runner cli.Runner = core
+		calendar, location, err := configureCalendar(ctx, os.Stderr)
+		if err != nil {
+			return err
+		}
+		if calendar != nil {
+			core.Tools = append(core.Tools, calendar)
+			runner = calendarRunner{Runner: core, location: location}
+		}
+		return cli.Run(ctx, os.Stdin, os.Stdout, os.Stderr, cli.NewLocal(runner))
 	default:
 		return fmt.Errorf("неизвестный режим %q, используйте stub, agent или service", mode)
 	}

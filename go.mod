@@ -3,9 +3,11 @@ module otsoos
 go 1.26.0
 
 require (
+	github.com/arran4/golang-ical v0.3.8
 	github.com/containerd/errdefs v1.0.0
 	github.com/moby/moby/api v1.57.0
 	github.com/moby/moby/client v0.6.3
+	github.com/teambition/rrule-go v1.8.2
 )
 
 require (
