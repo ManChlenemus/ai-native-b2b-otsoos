@@ -11,10 +11,10 @@ import (
 	"os/signal"
 	"strings"
 
-	"otsos/internal/agent"
-	"otsos/internal/gateway"
-	"otsos/internal/shelltool"
-	"otsos/sandbox"
+	"otsoos/internal/agent"
+	"otsoos/internal/gateway"
+	"otsoos/internal/shelltool"
+	"otsoos/sandbox"
 )
 
 type consoleModel struct {

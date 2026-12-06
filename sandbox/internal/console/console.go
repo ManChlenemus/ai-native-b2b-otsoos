@@ -1,7 +1,7 @@
 package console
 
 import (
-	"otsos/sandbox"
+	"otsoos/sandbox"
 	"bufio"
 	"context"
 	"encoding/json"

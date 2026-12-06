@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"otsos/internal/agent"
-	"otsos/internal/gateway"
+	"otsoos/internal/agent"
+	"otsoos/internal/gateway"
 )
 
 type testTool struct{ calls int }

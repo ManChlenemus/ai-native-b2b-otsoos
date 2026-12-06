@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"otsos/shell"
+	"otsoos/shell"
 )
 
 type Config struct {

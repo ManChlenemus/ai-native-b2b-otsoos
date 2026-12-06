@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"otsos/internal/agent"
-	"otsos/internal/gateway"
+	"otsoos/internal/agent"
+	"otsoos/internal/gateway"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"otsos/sandbox"
+	"otsoos/sandbox"
 )
 
 type Channel interface {

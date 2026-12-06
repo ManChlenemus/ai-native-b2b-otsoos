@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"otsos/internal/agent"
-	"otsos/sandbox"
+	"otsoos/internal/agent"
+	"otsoos/sandbox"
 )
 
 // Tool binds all calls to the sandbox opened for the current task.

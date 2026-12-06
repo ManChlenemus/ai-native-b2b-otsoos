@@ -7,9 +7,9 @@ import (
 	"flag"
 	"fmt"
 
-	"otsos/sandbox"
-	"otsos/sandbox/commandloop"
-	"otsos/sandbox/internal/console"
+	"otsoos/sandbox"
+	"otsoos/sandbox/commandloop"
+	"otsoos/sandbox/internal/console"
 	"io"
 	"log"
 	"os"

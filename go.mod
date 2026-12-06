@@ -1,4 +1,4 @@
-module otsos
+module otsoos
 
 go 1.26.0
 

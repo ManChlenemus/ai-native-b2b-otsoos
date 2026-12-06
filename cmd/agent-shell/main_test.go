@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"otsos/internal/agent"
+	"otsoos/internal/agent"
 )
 
 // Run with SANDBOX_INTEGRATION=1 and alpine:3.22 available to Docker.
