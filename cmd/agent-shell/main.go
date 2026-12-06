@@ -321,6 +321,8 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 	}
 }
 func main() {
+	backend := flag.String("backend", "local", "local or service")
+	telegramUser := flag.Int64("telegram-user", 0, "Telegram ID for shared service; default is first allowed ID")
 	interactive := flag.Bool("interactive", false, "chat until /exit")
 	profile := flag.String("profile", "posix", "posix or powershell")
 	singleRound := flag.Bool("single-round", false, "allow one round of tool calls, then request the final answer")
@@ -332,6 +334,19 @@ func main() {
 	forget := flag.String("forget", "", "delete a shared fact by key")
 	list := flag.Bool("facts", false, "list shared facts")
 	flag.Parse()
+	if *backend == "service" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if err := runServiceChat(ctx, *telegramUser); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *backend != "local" {
+		fmt.Fprintln(os.Stderr, "unknown backend")
+		os.Exit(2)
+	}
 	prompt := strings.Join(flag.Args(), " ")
 	actions := 0
 	flag.Visit(func(f *flag.Flag) {
