@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"otsoos/internal/mcpdemo"
+	"otsoos/sandbox"
 )
 
 func main() {
@@ -34,6 +35,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	flags.SetOutput(stderr)
 	length := flags.Int("length", 6, "количество цифр в проверочном коде")
 	trace := flags.Bool("trace", false, "показать исходные JSON-сообщения MCP")
+	useDocker := flags.Bool("docker", false, "запустить сервер в Docker-песочнице")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -44,13 +46,20 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fmt.Errorf("неожиданный аргумент: %s", flags.Arg(0))
 	}
 
+	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *useDocker {
+		cfg := sandbox.DefaultConfig()
+		cfg.Image = dockerDemoImage
+		command := sandbox.Command{Args: []string{"/usr/local/bin/mcp-demo", "serve"}}
+		return runDockerDemo(signalCtx, cfg, command, *length, *trace, stdout, stderr)
+	}
+
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("путь к исполняемому файлу: %w", err)
 	}
-	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	sessionCtx, cancel := context.WithTimeout(signalCtx, 5*time.Second)
+	sessionCtx, cancel := context.WithTimeout(signalCtx, mcpExchangeTimeout)
 	defer cancel()
 	cmd := exec.Command(executable, "serve")
 	cmd.Stderr = stderr
