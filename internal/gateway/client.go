@@ -26,6 +26,26 @@ const (
 
 var ErrCompletionLength = errors.New("incomplete model response: length")
 
+// HTTPError exposes a safe diagnostic without leaking provider request bodies.
+type HTTPError struct {
+	Status     int
+	DailyLimit bool
+	RetryAfter string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Status == 429 {
+		if e.DailyLimit {
+			return "Groq: исчерпан суточный лимит токенов. Повтори /retry после обновления лимита. История сохранена."
+		}
+		if e.RetryAfter != "" {
+			return "Лимит запросов модели (HTTP 429). Повтори /retry позже; Retry-After: " + e.RetryAfter
+		}
+		return "Лимит запросов или токенов модели (HTTP 429). Подожди и введи /retry. История сохранена."
+	}
+	return fmt.Sprintf("gateway HTTP status %d", e.Status)
+}
+
 type Client struct {
 	BaseURL             string
 	APIKey              string
@@ -92,7 +112,10 @@ func (c *Client) Complete(ctx context.Context, messages []agent.Message, tools [
 	telemetry.Fields.LiteLLMID = resp.Header.Get("X-Litellm-Call-Id")
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		telemetry.Code = observability.GatewayHTTP
-		return zero, fmt.Errorf("gateway HTTP status %d", resp.StatusCode)
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		text := strings.ToLower(string(data))
+		daily := strings.Contains(text, "tokens per day") || strings.Contains(text, "requests per day")
+		return zero, &HTTPError{Status: resp.StatusCode, DailyLimit: daily, RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
