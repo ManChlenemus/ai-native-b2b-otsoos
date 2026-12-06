@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"otsoos/internal/agent"
 	"otsoos/internal/filetool"
@@ -18,14 +19,14 @@ func OpenLocal(token string, model *gateway.Client) (*Service, error) {
 	return openLocal(token, model, "")
 }
 
-func OpenLocalFor(token string, model *gateway.Client, userID int64, legacyOwner bool) (*Service, error) {
+func OpenLocalFor(token string, model *gateway.Client, userID int64, legacyOwner bool, tools ...agent.Tool) (*Service, error) {
 	if legacyOwner {
-		return openLocal(token, model, "")
+		return openLocal(token, model, "", tools...)
 	}
-	return openLocal(token, model, filepath.Join("users", strconv.FormatInt(userID, 10)))
+	return openLocal(token, model, filepath.Join("users", strconv.FormatInt(userID, 10)), tools...)
 }
 
-func openLocal(token string, model *gateway.Client, ownerPath string) (*Service, error) {
+func openLocal(token string, model *gateway.Client, ownerPath string, tools ...agent.Tool) (*Service, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return nil, err
@@ -60,6 +61,7 @@ func openLocal(token string, model *gateway.Client, ownerPath string) (*Service,
 		}
 		defer shell.Close(context.Background())
 		history = append([]agent.Message(nil), history...)
+		history[0].Content += "\nCurrent UTC time: " + time.Now().UTC().Format(time.RFC3339) + ". Default reminder timezone: Europe/Moscow unless the user specifies another. Use reminder tools to schedule notifications; do not promise a reminder without a successful tool result."
 		if instructions, err := filetool.Instructions(ctx, files, "."); err != nil {
 			return "", err
 		} else {
@@ -71,6 +73,7 @@ func openLocal(token string, model *gateway.Client, ownerPath string) (*Service,
 			return "", err
 		}
 		runner := agent.Agent{Model: model, Recorder: model.Recorder, Tools: append(append([]agent.Tool{shell}, filetool.New(files)...), filetool.SkillTool{Store: files})}
+		runner.Tools = append(runner.Tools, tools...)
 		result, err := runner.Run(ctx, history)
 		if err != nil {
 			return "", err
