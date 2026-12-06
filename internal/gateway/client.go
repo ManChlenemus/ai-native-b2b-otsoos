@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,11 +19,14 @@ const (
 	maxResponseBytes      = 4 << 20
 )
 
+var ErrCompletionLength = errors.New("incomplete model response: length")
+
 type Client struct {
-	BaseURL    string
-	APIKey     string
-	Model      string
-	HTTPClient *http.Client
+	BaseURL             string
+	APIKey              string
+	Model               string
+	HTTPClient          *http.Client
+	MaxCompletionTokens int
 }
 
 func (c *Client) Complete(ctx context.Context, messages []agent.Message, tools []agent.Definition) (agent.Message, error) {
@@ -31,10 +35,11 @@ func (c *Client) Complete(ctx context.Context, messages []agent.Message, tools [
 		return zero, fmt.Errorf("gateway URL and model route are required")
 	}
 	body, err := json.Marshal(struct {
-		Model    string             `json:"model"`
-		Messages []agent.Message    `json:"messages"`
-		Tools    []agent.Definition `json:"tools,omitempty"`
-	}{c.Model, messages, tools})
+		MaxCompletionTokens int                `json:"max_completion_tokens,omitempty"`
+		Model               string             `json:"model"`
+		Messages            []agent.Message    `json:"messages"`
+		Tools               []agent.Definition `json:"tools,omitempty"`
+	}{c.MaxCompletionTokens, c.Model, messages, tools})
 	if err != nil {
 		return zero, err
 	}
@@ -80,6 +85,9 @@ func (c *Client) Complete(ctx context.Context, messages []agent.Message, tools [
 	choice := result.Choices[0]
 	if choice.Message.Role != "assistant" {
 		return zero, fmt.Errorf("expected assistant message")
+	}
+	if choice.FinishReason == "length" {
+		return zero, ErrCompletionLength
 	}
 	if choice.FinishReason != "stop" && choice.FinishReason != "tool_calls" {
 		return zero, fmt.Errorf("incomplete model response: %s", choice.FinishReason)

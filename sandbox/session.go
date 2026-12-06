@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 	"slices"
 	"sync"
@@ -45,6 +46,13 @@ func OpenWithConfig(ctx context.Context, docker *client.Client, cfg Config) (*Se
 		return nil, err
 	}
 	cfg.Shell = slices.Clone(cfg.Shell)
+	tmpfs := map[string]string{"/tmp": fmt.Sprintf("rw,size=%dm,mode=1777", cfg.TempMiB)}
+	var mounts []mount.Mount
+	if cfg.WorkspaceDir == "" {
+		tmpfs["/workspace"] = fmt.Sprintf("rw,size=%dm,uid=10001,gid=10001,mode=0700", cfg.WorkspaceMiB)
+	} else {
+		mounts = []mount.Mount{{Type: mount.TypeBind, Source: cfg.WorkspaceDir, Target: "/workspace"}}
+	}
 	sandbox, err := docker.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:      cfg.Image,
@@ -55,10 +63,7 @@ func OpenWithConfig(ctx context.Context, docker *client.Client, cfg Config) (*Se
 		},
 		HostConfig: &container.HostConfig{
 			ReadonlyRootfs: true,
-			Tmpfs: map[string]string{
-				"/workspace": fmt.Sprintf("rw,size=%dm,uid=10001,gid=10001,mode=0700", cfg.WorkspaceMiB),
-				"/tmp":       fmt.Sprintf("rw,size=%dm,mode=1777", cfg.TempMiB),
-			},
+			Tmpfs:          tmpfs, Mounts: mounts,
 			NetworkMode: "none",
 			CapDrop:     []string{"ALL"},
 			SecurityOpt: []string{"no-new-privileges"},

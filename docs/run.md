@@ -28,7 +28,6 @@ docker pull alpine:3.22
 
 ```powershell
 docker compose up -d
-$env:LLM_GATEWAY_KEY = (Get-Content .env -match '^LITELLM_MASTER_KEY=') -replace '^LITELLM_MASTER_KEY='
 Invoke-RestMethod http://127.0.0.1:4000/health/readiness
 ```
 
@@ -69,3 +68,16 @@ go run ./cmd/agent-shell -profile powershell -single-round 'Выполни $PSVe
 ```powershell
 docker compose stop
 ```
+### Чаты и общая память
+
+```powershell
+go run ./cmd/agent-shell --remember report-format "Отчёты сдаём в XLSX"
+go run ./cmd/agent-shell --facts
+go run ./cmd/agent-shell --chat planning "Какой формат нужен для отчёта?"
+go run ./cmd/agent-shell --remember report-format "Теперь отчёты сдаём в PDF"
+go run ./cmd/agent-shell --forget report-format
+```
+
+`--chat` и `--session` открывают одну и ту же именованную историю. Общие факты хранятся отдельно в пользовательском каталоге конфигурации, файл `otsoos/agent-shell/facts.json`. Управление фактами работает офлайн. Только явная команда записи меняет текст факта. При отправке сообщения CLI передаёт выбранные факты в Groq вместе с текущим запросом. При ограниченном бюджете первыми попадают совпадения локального векторного поиска TF-IDF. Удаление факта прекращает его подстановку; старые сообщения в истории чатов сохраняются.
+Для именованного чата CLI монтирует отдельную папку пользовательского каталога конфигурации в `/workspace`. Файлы сохраняются между запусками; контейнер и его процессы завершаются после запроса. Для таких файлов действует доступное место на диске. Без имени чата `/workspace` временный.
+В именованном чате модель может вызвать `search_chat_history`, чтобы сверить точную деталь с исходной перепиской после сжатия. Поиск по словам и фразам возвращает до трёх дословных фрагментов с номерами сообщений и ролями из текущего чата.
