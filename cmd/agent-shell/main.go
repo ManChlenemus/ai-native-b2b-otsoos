@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"otsoos/internal/agent"
+	"otsoos/internal/filetool"
 	"otsoos/internal/gateway"
 	"otsoos/internal/shelltool"
 	"otsoos/sandbox"
@@ -122,7 +123,7 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 	if reserve < 1 || limit <= reserve {
 		return fmt.Errorf("context-window must exceed positive response-tokens")
 	}
-	connections, err := loadConnections()
+	client, err := gateway.NewFromEnv()
 	if err != nil {
 		return err
 	}
@@ -133,13 +134,30 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 		if err != nil {
 			return err
 		}
+	} else {
+		cfg.WorkspaceDir, err = os.MkdirTemp("", "otsoos-workspace-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(cfg.WorkspaceDir)
+		if err := os.Chmod(cfg.WorkspaceDir, 0777); err != nil {
+			return err
+		}
+	}
+	files, err := filetool.OpenLocal(cfg.WorkspaceDir)
+	if err != nil {
+		return err
+	}
+	defer files.Close()
+	if err := filetool.InstallTemplates(files); err != nil {
+		return err
 	}
 	tool, err := shelltool.New(cfg)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, tool.Close(context.Background())) }()
-	client := &gateway.Client{BaseURL: connections.gatewayURL, APIKey: connections.gatewayKey, Model: "assistant", MaxCompletionTokens: reserve}
+	client.MaxCompletionTokens = reserve
 	window := &contextWindow{budget: limit - reserve, model: client}
 	if ui != nil {
 		window.notify = ui.status
@@ -151,8 +169,21 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 		return err
 	}
 	facts := rankedFacts(savedFacts, prompt)
-	runner := agent.Agent{Model: consoleModel{facts: facts, window: window, client: client, singleRound: singleRound}, Tools: []agent.Tool{tool}}
+	runner := agent.Agent{Model: consoleModel{facts: facts, window: window, client: client, singleRound: singleRound}, Tools: append(append([]agent.Tool{tool}, filetool.New(files)...), filetool.SkillTool{Store: files})}
 	history := []agent.Message{{Role: "system", Content: "Answer conversational questions directly. Use shell only when the task needs command execution or observations from the sandbox. Use the simplest sufficient command. Once the output answers the question, immediately give the user that answer. Run another command only if the task remains incomplete."}}
+	if instructions, err := filetool.Instructions(ctx, files, "."); err != nil {
+		return err
+	} else if instructions != "" {
+		history[0].Content += "\nWorkspace instructions:\n" + instructions
+	}
+	if catalog := filetool.SkillCatalog(ctx, files); catalog != "" {
+		history[0].Content += "\nAvailable skills (call load_skill to read one):\n" + catalog
+	}
+	if skill, err := files.Read(ctx, "skills/file-workflow/SKILL.md"); err == nil {
+		history[0].Content += "\nFile workflow skill:\n" + skill
+	} else {
+		return err
+	}
 	if sessionID != "" {
 		session, saved, err := openSession(sessionID)
 		if err != nil {
@@ -223,9 +254,9 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 			return err
 		}
 		runner.Model = consoleModel{ui: ui, facts: rankedFacts(savedFacts, prompt), window: window, client: client, singleRound: singleRound}
-		runner.Tools = []agent.Tool{tool}
+		runner.Tools = append(append([]agent.Tool{tool}, filetool.New(files)...), filetool.SkillTool{Store: files})
 		if sessionID != "" {
-			runner.Tools = []agent.Tool{tool, historySearch{archive: append([]agent.Message(nil), history[1:]...)}}
+			runner.Tools = append(runner.Tools, historySearch{archive: append([]agent.Message(nil), history[1:]...)})
 		}
 		if ui != nil {
 			for i, t := range runner.Tools {
