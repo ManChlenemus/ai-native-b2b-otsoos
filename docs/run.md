@@ -78,6 +78,32 @@ go run ./cmd/gateway-check
 
 Для отправки трасс в запущенный OTLP HTTP-приёмник задай `OTEL_EXPORTER_OTLP_ENDPOINT`. Например, для локального приёмника на порту 4318 укажи `http://127.0.0.1:4318`. В JSON-событиях появятся `trace_id` и `span_id`.
 
+### Collector и Jaeger
+
+При запуске с оверлеем шлюз и Go-агент отправляют трассы в один Collector. Collector очищает атрибуты, события и описания статусов перед экспортом в Jaeger. Интерфейс Jaeger доступен по [локальному адресу](http://127.0.0.1:16686). Jaeger хранит до 2000 трасс в памяти.
+
+```powershell
+docker compose -f compose.yaml -f compose.observability.yaml up -d
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318'
+go run ./cmd/gateway-check
+```
+
+### Изолированная проверка трассы и расхода
+
+Для проверки используй отдельный Docker-проект `otsoos-observability`. В нём LiteLLM вызывает синтетический backend. Скрипт печатает ссылку на трассу и проверяет два вызова модели, промежуточный инструмент и два дочерних запроса LiteLLM. Сервисы остаются запущены для просмотра.
+
+```powershell
+$probe = @('--project-name', 'otsoos-observability',
+    '-f', 'infra/observability/probe/compose.yaml',
+    '-f', 'infra/observability/probe/compose.tracing.yaml',
+    '-f', 'infra/observability/probe/compose.spend.yaml')
+docker compose @probe pull
+./scripts/observability-trace.ps1
+docker compose @probe up -d --pull never grafana
+```
+
+Дашборд «Расход LiteLLM» читает отчётное представление PostgreSQL. В нём есть фильтры по времени, маршруту, `job_id` и `trace_id`, сводка и детализация. Условная стоимость синтетических маршрутов выведена отдельно. Токены LiteLLM без подтверждения ответа провайдера показаны как неподтверждённые. Тестовая БД и трассы существуют до остановки контейнеров. По завершении просмотров останови этот проект командой `docker compose @probe down`. [Дашборд](http://127.0.0.1:3000/d/litellm-spend-overview/rashod-litellm)
+
 ## Остановка шлюза
 
 ```powershell

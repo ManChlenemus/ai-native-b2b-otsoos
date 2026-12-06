@@ -1,0 +1,54 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+  transform/allowlist:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, ["service.name"])
+          - set(resource.attributes["service.name"], "other") where resource.attributes["service.name"] == nil or not IsMatch(resource.attributes["service.name"], "^(otsoos-gateway-check|otsoos-cli|otsoos-service|litellm)$")
+      - context: scope
+        statements:
+          - keep_keys(scope.attributes, [])
+          - set(scope.name, "telemetry")
+          - set(scope.version, "")
+      - context: span
+        statements:
+          - set(span.events, nil)
+          - set(span.links, nil)
+          - set(span.trace_state, "")
+          - set(span.status.message, "")
+          - keep_keys(span.attributes, ["http.request.method", "http.response.status_code", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "litellm.call_id"]) where resource.attributes["service.name"] == "litellm"
+          - delete_key(span.attributes, "litellm.call_id") where span.attributes["litellm.call_id"] != nil and not IsMatch(span.attributes["litellm.call_id"], "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+          - delete_key(span.attributes, "http.request.method") where span.attributes["http.request.method"] != nil and span.attributes["http.request.method"] != "POST"
+          - keep_keys(span.attributes, ["duration_ms", "outcome", "error_code", "request_id", "task_id", "job_id", "channel", "tool_name", "model_kind", "model_route", "model_call_id", "litellm_call_id", "http_status", "usage_status", "input_tokens", "output_tokens", "total_tokens"]) where IsMatch(resource.attributes["service.name"], "^otsoos-")
+          - keep_keys(span.attributes, []) where resource.attributes["service.name"] == "other"
+          - set(span.name, "litellm.request") where resource.attributes["service.name"] == "litellm" and IsMatch(span.name, "^(POST /v1/chat/completions|POST /chat/completions|POST /v1/embeddings|POST /embeddings|Received Proxy Server Request)$")
+          - set(span.name, "litellm.auth") where resource.attributes["service.name"] == "litellm" and IsMatch(span.name, "^auth ")
+          - set(span.name, "litellm.model") where resource.attributes["service.name"] == "litellm" and IsMatch(span.name, "^(chat|embeddings?) ")
+          - set(span.name, "litellm.operation") where resource.attributes["service.name"] == "litellm" and not IsMatch(span.name, "^litellm\\.(request|auth|model)$")
+          - set(span.name, "operation") where resource.attributes["service.name"] != "litellm" and not IsMatch(span.name, "^(turn\\.run|agent\\.run|model\\.call|tool\\.call|job\\.submit|job\\.accept|job\\.run)$")
+  batch:
+    timeout: 250ms
+
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowlist, batch]
+      exporters: [otlp_grpc/jaeger]
