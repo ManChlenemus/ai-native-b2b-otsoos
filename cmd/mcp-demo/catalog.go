@@ -75,16 +75,16 @@ func runCatalog(ctx context.Context, servers []mcp.Server, toolName string, argu
 			if err != nil {
 				return err
 			}
-			prefix := "mcp_" + server.ID + "__"
+
 			if toolName == "" {
 				for _, tool := range tools {
-					names = append(names, prefix+tool.Name)
+					names = append(names, (mcp.Entry{Server: server, Tool: tool}).Name())
 				}
 				return nil
 			}
 			catalog := make(map[string]string, len(tools))
 			for _, tool := range tools {
-				catalog[prefix+tool.Name] = tool.Name
+				catalog[(mcp.Entry{Server: server, Tool: tool}).Name()] = tool.Name
 			}
 			original, found := catalog[toolName]
 			if !found {
