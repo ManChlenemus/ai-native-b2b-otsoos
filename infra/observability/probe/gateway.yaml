@@ -1,0 +1,14 @@
+model_list:
+  - model_name: fixture
+    litellm_params:
+      model: openai/fixture
+      api_base: http://fixture:8000/v1
+      api_key: sk-fixture
+    model_info:
+      input_cost_per_token: 0.001
+      output_cost_per_token: 0.002
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  store_prompts_in_spend_logs: false
+  disable_model_info_refresh: true
+  proxy_batch_write_at: 2

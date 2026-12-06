@@ -1,0 +1,36 @@
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: fixture
+      POSTGRES_USER: fixture
+      POSTGRES_PASSWORD: fixture
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, fixture]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  fixture:
+    image: ghcr.io/berriai/litellm@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+    entrypoint: [python, /fixture.py]
+    volumes: [./fixture.py:/fixture.py:ro]
+  gateway:
+    image: ghcr.io/berriai/litellm@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+    command: [--config, /fixture.yaml, --port, '4000']
+    volumes: [./gateway.yaml:/fixture.yaml:ro, ./probe.py:/probe.py:ro]
+    environment:
+      DATABASE_URL: postgresql://fixture:fixture@database:5432/fixture
+      LITELLM_MASTER_KEY: sk-observability-local-fixture
+      LITELLM_SALT_KEY: sk-observability-local-fixture-salt
+      LITELLM_OFFLINE_MODE: 'true'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'true'
+      CHECKPOINT_DISABLE: '1'
+    depends_on:
+      database:
+        condition: service_healthy
+      fixture:
+        condition: service_started
+networks:
+  default:
+    internal: true
