@@ -24,6 +24,7 @@ func estimate(messages []agent.Message, tools []agent.Definition) int {
 }
 
 type contextWindow struct {
+	notify  func(string)
 	save    func() error
 	budget  int
 	model   agent.Model
@@ -109,10 +110,16 @@ func (w *contextWindow) build(ctx context.Context, history []agent.Message, tool
 			for end < latest && history[end].Role != "user" {
 				end++
 			}
+			if w.notify != nil {
+				w.notify("◌ Сжимаю историю…")
+			}
 			if err := w.fold(ctx, history[w.covered:end]); err != nil {
 				return nil, err
 			}
 			w.covered = end
+			if w.notify != nil {
+				w.notify("✓ Сводка истории обновлена")
+			}
 			if w.save != nil {
 				if err := w.save(); err != nil {
 					return nil, err
@@ -191,6 +198,9 @@ func (w *contextWindow) compactRounds(ctx context.Context, out []agent.Message, 
 			}
 		}
 		i += 1 + len(msg.ToolCalls)
+	}
+	if w.notify != nil {
+		w.notify("◌ Сворачиваю завершённые вызовы инструментов…")
 	}
 	local := contextWindow{budget: w.budget, model: w.model}
 	if err := local.fold(ctx, out[first:last]); err != nil {
