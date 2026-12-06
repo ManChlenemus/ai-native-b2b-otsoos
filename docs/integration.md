@@ -7,14 +7,15 @@
 CLI передаёт текст исполнителю и показывает ответ. Минимальный вызов внутри общего модуля:
 
 ```go
-client := &gateway.Client{BaseURL: "http://127.0.0.1:4000/v1", APIKey: key, Model: "assistant"}
+client, err := gateway.NewFromEnv()
+if err != nil { /* обработайте ошибку конфигурации */ }
 runner := agent.Agent{Model: client, Tools: tools} // []agent.Tool
 history = append(history, agent.Message{Role: "user", Content: text})
 history, err := runner.Run(ctx, history)
 // При err == nil ответ — history[len(history)-1].Content.
 ```
 
-Импорты — otsoos/internal/agent и otsoos/internal/gateway. Ключ в примере — ключ локального LiteLLM.
+Импорты — otsoos/internal/agent и otsoos/internal/gateway. NewFromEnv читает LLM_GATEWAY_URL и LLM_GATEWAY_KEY из окружения, затем из .env в текущей папке. По умолчанию используется http://127.0.0.1:4000/v1, для которого допустим LITELLM_MASTER_KEY из локальной конфигурации.
 
 MCP, поиск, календарь и умный дом реализуют agent.Tool:
 

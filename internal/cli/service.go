@@ -140,11 +140,15 @@ func (s *serviceBackend) OpenTask(ctx context.Context, taskID string) (TaskHisto
 }
 
 func (s *serviceBackend) SendTurn(ctx context.Context, taskID, text string, output ReplyOutput) (string, error) {
+	return s.SendTurnWithRequestID(ctx, taskID, text, newServiceRequestID(), output)
+}
+
+func (s *serviceBackend) SendTurnWithRequestID(ctx context.Context, taskID, text, requestID string, output ReplyOutput) (string, error) {
 	body, err := json.Marshal(struct {
 		RequestID string `json:"request_id"`
 		TaskID    string `json:"task_id,omitempty"`
 		Text      string `json:"text"`
-	}{RequestID: newServiceRequestID(), TaskID: taskID, Text: text})
+	}{RequestID: requestID, TaskID: taskID, Text: text})
 	if err != nil {
 		return "", err
 	}

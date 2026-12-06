@@ -36,6 +36,10 @@ func openSession(id string) (*sessionStore, []agent.Message, error) {
 		return nil, nil, fmt.Errorf("cannot lock session %q: %w", id, err)
 	}
 	s := &sessionStore{lock: lock, path: path + ".json"}
+	if err := writeSnapshot(path+".name", id); err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
 	data, err := os.ReadFile(s.path)
 	if err == nil {
 		err = json.Unmarshal(data, &s.history)
@@ -88,7 +92,7 @@ func (s *sessionStore) restoreWindow(w *contextWindow) error {
 		return err
 	}
 	// A summary is a rebuildable cache. The journal remains authoritative.
-	if json.Unmarshal(data, &snapshot) == nil && snapshot.Covered > 1 && snapshot.Covered <= len(s.history) && s.history[snapshot.Covered-1].Role == "user" && snapshot.Notes != "" {
+	if json.Unmarshal(data, &snapshot) == nil && snapshot.Covered > 1 && snapshot.Covered <= len(s.history) && s.history[snapshot.Covered-1].Role == "user" && validNotes(snapshot.Notes, min(768, w.budget/4)) {
 		w.covered, w.summary = snapshot.Covered, snapshot.Notes
 	}
 	w.save = func() error { return writeSnapshot(path, summarySnapshot{w.covered, w.summary}) }

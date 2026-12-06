@@ -38,11 +38,22 @@ func (h historySearch) Execute(ctx context.Context, args json.RawMessage) (strin
 		return "", fmt.Errorf("provide search words (at most 512 bytes)")
 	}
 	hits := []historyHit{}
+	searchResults := map[string]bool{}
+	for _, msg := range h.archive {
+		for _, call := range msg.ToolCalls {
+			if call.Function.Name == "search_chat_history" {
+				searchResults[call.ID] = true
+			}
+		}
+	}
 	for i, msg := range h.archive {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		if msg.Role != "user" && msg.Role != "assistant" && msg.Role != "tool" {
+			continue
+		}
+		if searchResults[msg.ToolCallID] {
 			continue
 		}
 		content := []rune(msg.Content)

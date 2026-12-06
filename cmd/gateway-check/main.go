@@ -12,16 +12,11 @@ import (
 )
 
 func main() {
-	key := os.Getenv("LLM_GATEWAY_KEY")
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "Set LLM_GATEWAY_KEY to a LiteLLM key")
+	client, err := gateway.NewFromEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	baseURL := os.Getenv("LLM_GATEWAY_URL")
-	if baseURL == "" {
-		baseURL = "http://127.0.0.1:4000/v1"
-	}
-	client := &gateway.Client{BaseURL: baseURL, APIKey: key, Model: "assistant"}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	tool := &demotool.Challenge{}
