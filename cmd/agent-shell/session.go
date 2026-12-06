@@ -88,7 +88,7 @@ func (s *sessionStore) restoreWindow(w *contextWindow) error {
 		return err
 	}
 	// A summary is a rebuildable cache. The journal remains authoritative.
-	if json.Unmarshal(data, &snapshot) == nil && snapshot.Covered > 1 && snapshot.Covered <= len(s.history) && s.history[snapshot.Covered-1].Role == "user" && snapshot.Notes != "" {
+	if json.Unmarshal(data, &snapshot) == nil && snapshot.Covered > 1 && snapshot.Covered <= len(s.history) && s.history[snapshot.Covered-1].Role == "user" && validNotes(snapshot.Notes, min(768, w.budget/4)) {
 		w.covered, w.summary = snapshot.Covered, snapshot.Notes
 	}
 	w.save = func() error { return writeSnapshot(path, summarySnapshot{w.covered, w.summary}) }

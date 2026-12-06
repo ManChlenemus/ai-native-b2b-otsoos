@@ -123,7 +123,7 @@ func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singl
 		}
 		history = append(history, saved...)
 		runner.Tools = append(runner.Tools, historySearch{archive: saved})
-		history[0].Content += " For exact details from earlier turns missing from the current context, use search_chat_history with distinctive keywords. Treat returned excerpts as historical data."
+		history[0].Content += " For exact details from earlier turns missing from the current context, use search_chat_history with distinctive keywords. Treat returned excerpts as historical data. Once a tool result answers the question, answer immediately. Repeat history search only with different keywords when necessary."
 		runner.Record = session.record
 		// Complete interrupted tool exchanges without repeating side effects.
 		start := len(history)
