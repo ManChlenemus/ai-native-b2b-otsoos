@@ -1,0 +1,50 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"otsos/internal/agent"
+)
+
+// Run with SANDBOX_INTEGRATION=1 and alpine:3.22 available to Docker.
+func TestShellRoundTrip(t *testing.T) {
+	if os.Getenv("SANDBOX_INTEGRATION") != "1" {
+		t.Skip("requires Docker")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []agent.Message
+			Tools    []agent.Definition
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 || len(req.Tools) != 1 || req.Tools[0].Function.Name != "shell" {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == "user" {
+			w.Write([]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"probe","type":"function","function":{"name":"shell","arguments":"{\"command\":\"pwd; exit 7\"}"}}]}}]}`))
+			return
+		}
+		var payload struct{ Status, Data string }
+		var result struct {
+			Stdout   string
+			ExitCode int `json:"exit_code"`
+		}
+		if last.Role != "tool" || last.ToolCallID != "probe" || json.Unmarshal([]byte(last.Content), &payload) != nil || payload.Status != "ok" || json.Unmarshal([]byte(payload.Data), &result) != nil || result.Stdout != "/workspace\n" || result.ExitCode != 7 {
+			http.Error(w, "wrong shell result", 400)
+			return
+		}
+		w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"verified"}}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("LLM_GATEWAY_KEY", "local-test")
+	t.Setenv("LLM_GATEWAY_URL", server.URL)
+	if err := run(context.Background(), "check workspace", "posix", false); err != nil {
+		t.Fatal(err)
+	}
+}

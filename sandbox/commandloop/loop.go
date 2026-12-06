@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"ai-native-b2b/sandbox"
+	"otsos/sandbox"
 )
 
 type Channel interface {

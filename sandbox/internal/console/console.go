@@ -1,7 +1,7 @@
 package console
 
 import (
-	"ai-native-b2b/sandbox"
+	"otsos/sandbox"
 	"bufio"
 	"context"
 	"encoding/json"

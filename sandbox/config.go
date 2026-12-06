@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"ai-native-b2b/shell"
+	"otsos/shell"
 )
 
 type Config struct {
@@ -24,8 +24,8 @@ func DefaultConfig() Config {
 	return Config{Profile: "posix", TimeoutSeconds: 60, OutputBytes: 65536, MemoryMiB: 128, CPUs: 0.5, WorkspaceMiB: 32, TempMiB: 16}
 }
 
-// resolve selects the image and launcher, preserving explicit config overrides.
-func (c Config) resolve() (Config, error) {
+// Resolve selects the image and launcher, preserving explicit config overrides.
+func (c Config) Resolve() (Config, error) {
 	var image string
 	var launcher shell.Launcher
 	switch c.Profile {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"otsoos/internal/agent"
+	"otsos/internal/agent"
 )
 
 const (
