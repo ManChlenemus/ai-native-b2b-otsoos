@@ -125,3 +125,84 @@ func TestRunClientFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestClientListToolsPages(t *testing.T) {
+	const alpha = "{\"name\":\"alpha\",\"inputSchema\":{\"type\":\"object\"}}"
+	const beta = "{\"name\":\"beta\",\"inputSchema\":{\"type\":\"object\"}}"
+	const first = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[" + alpha + "],\"nextCursor\":\"opaque/+\"}}"
+	for _, tt := range []struct {
+		name   string
+		second string
+		want   string
+	}{
+		{"two pages", "{\"tools\":[" + beta + "]}", ""},
+		{"empty last page", "{\"tools\":[]}", ""},
+		{"repeated cursor", "{\"tools\":[" + beta + "],\"nextCursor\":\"opaque/+\"}", "курсор"},
+		{"duplicate tool", "{\"tools\":[" + alpha + "]}", "alpha"},
+		{"missing tools", "{}", "tools"},
+		{"null tools", "{\"tools\":null}", "tools"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			replies := fmt.Sprintf("%s\n%s\n{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":%s}\n", initResponse, first, tt.second)
+			var outbound bytes.Buffer
+			c := NewClient(strings.NewReader(replies), &outbound, nil, "test")
+			if version, err := c.Initialize(); version != "2025-11-25" || err != nil {
+				t.Fatalf("Initialize = %q, %v", version, err)
+			}
+			tools, err := c.ListTools()
+			if tt.want != "" {
+				if tools != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("ListTools = %v, %v; want no catalog and error containing %q", tools, err, tt.want)
+				}
+			} else if err != nil || len(tools) == 0 || tools[0].Name != "alpha" ||
+				string(tools[0].InputSchema) != "{\"type\":\"object\"}" ||
+				(tt.name == "two pages" && (len(tools) != 2 || tools[1].Name != "beta")) ||
+				(tt.name == "empty last page" && len(tools) != 1) {
+				t.Fatalf("ListTools = %+v, %v", tools, err)
+			}
+			decoder := json.NewDecoder(&outbound)
+			for index, expected := range []string{"initialize", "notifications/initialized", "tools/list", "tools/list"} {
+				var got message
+				if err := decoder.Decode(&got); err != nil || got.Method != expected {
+					t.Fatalf("request %d = %+v, %v, want method %s", index, got, err, expected)
+				}
+				if index == 1 && got.ID != nil ||
+					index == 2 && (string(got.ID) != "2" || got.Params != nil) ||
+					index == 3 && (string(got.ID) != "3" || string(got.Params) != "{\"cursor\":\"opaque/+\"}") {
+					t.Fatalf("request %d = %+v, params %s", index, got, got.Params)
+				}
+			}
+		})
+	}
+}
+
+func TestClientCallToolResults(t *testing.T) {
+	const payload = "{\"content\":[{\"type\":\"text\",\"text\":\"time\"},{\"type\":\"image\",\"data\":\"AA==\",\"mimeType\":\"image/png\"}],\"structuredContent\":{\"timezone\":\"Europe/Moscow\"},\"isError\":true}"
+	const reply = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":" + payload + "}"
+	const failed = "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"bad argument\"}}"
+	var outbound, trace bytes.Buffer
+	c := NewClient(strings.NewReader(initResponse+"\n"+reply+"\n"+failed+"\n"), &outbound, &trace, "time")
+	if _, err := c.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	args := json.RawMessage("{\"timezone\":\"Europe/Moscow\"}")
+	result, err := c.CallTool("get_current_time", args)
+	if err != nil || !result.IsError || string(result.Raw) != payload ||
+		string(result.StructuredContent) != string(args) || len(result.Content) != 2 {
+		t.Fatalf("CallTool = %+v, %v", result, err)
+	}
+	if _, err := c.CallTool("get_current_time", args); err == nil ||
+		!strings.Contains(err.Error(), "-32602") || !strings.Contains(err.Error(), "bad argument") {
+		t.Fatalf("CallTool error = %v", err)
+	}
+	for _, want := range []string{
+		"[time] client -> server {",
+		"[time] server -> client " + reply,
+		"\"arguments\":{\"timezone\":\"Europe/Moscow\"}",
+		"\"name\":\"get_current_time\"",
+	} {
+		if !strings.Contains(trace.String(), want) {
+			t.Fatalf("trace lacks %q: %s", want, &trace)
+		}
+	}
+}

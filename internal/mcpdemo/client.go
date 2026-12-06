@@ -9,21 +9,32 @@ import (
 	"strconv"
 )
 
-type client struct {
-	stream *wire
-	trace  io.Writer
+type Client struct {
+	stream   *wire
+	trace    io.Writer
+	serverID string
+	nextID   int
 }
 
-// RunClient discovers and calls the demo tool over one MCP stdio session.
-// The caller owns the streams and the lifetime of the server process.
-func RunClient(in io.Reader, out io.Writer, length int, steps io.Writer, trace io.Writer) (string, error) {
-	session := client{stream: newWire(in, out), trace: trace}
+// NewClient uses the streams of one MCP session. The caller owns their lifetime.
+func NewClient(in io.Reader, out io.Writer, trace io.Writer, serverID string) *Client {
+	return &Client{stream: newWire(in, out), trace: trace, serverID: serverID}
+}
+
+type CallResult struct {
+	Content           []json.RawMessage `json:"content"`
+	StructuredContent json.RawMessage   `json:"structuredContent"`
+	IsError           bool              `json:"isError"`
+	Raw               json.RawMessage   `json:"-"`
+}
+
+func (c *Client) Initialize() (string, error) {
 	var initialized struct {
 		ProtocolVersion string                     `json:"protocolVersion"`
 		Capabilities    map[string]json.RawMessage `json:"capabilities"`
 		ServerInfo      implementation             `json:"serverInfo"`
 	}
-	err := session.request(1, "initialize", map[string]any{
+	err := c.request("initialize", map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    struct{}{},
 		"clientInfo":      implementation{Name: "mcp-demo-client", Version: "0.1.0"},
@@ -40,17 +51,74 @@ func RunClient(in io.Reader, out io.Writer, length int, steps io.Writer, trace i
 	if initialized.ServerInfo.Name == "" || initialized.ServerInfo.Version == "" {
 		return "", errors.New("сервер MCP не передал сведения о себе")
 	}
-	if err := session.send(message{Method: "notifications/initialized"}); err != nil {
+	if err := c.send(message{Method: "notifications/initialized"}); err != nil {
 		return "", fmt.Errorf("notifications/initialized: %w", err)
 	}
-	fmt.Fprintln(steps, "Согласовали MCP "+initialized.ProtocolVersion)
+	return initialized.ProtocolVersion, nil
+}
 
-	var listed toolList
-	if err := session.request(2, "tools/list", nil, &listed); err != nil {
+func (c *Client) ListTools() ([]ToolDefinition, error) {
+	tools := []ToolDefinition{}
+	names := make(map[string]bool)
+	cursors := make(map[string]bool)
+	var params any
+	for {
+		var page struct {
+			Tools      []ToolDefinition `json:"tools"`
+			NextCursor string           `json:"nextCursor"`
+		}
+		if err := c.request("tools/list", params, &page); err != nil {
+			return nil, err
+		}
+		if page.Tools == nil {
+			return nil, errors.New("tools/list: ожидался массив tools")
+		}
+		for _, tool := range page.Tools {
+			if tool.Name == "" || names[tool.Name] {
+				return nil, fmt.Errorf("tools/list: пустое или повторяющееся имя инструмента %q", tool.Name)
+			}
+			names[tool.Name] = true
+		}
+		tools = append(tools, page.Tools...)
+		if page.NextCursor == "" {
+			return tools, nil
+		}
+		if cursors[page.NextCursor] {
+			return nil, errors.New("tools/list: сервер повторил курсор")
+		}
+		cursors[page.NextCursor] = true
+		params = map[string]string{"cursor": page.NextCursor}
+	}
+}
+
+func (c *Client) CallTool(name string, arguments json.RawMessage) (CallResult, error) {
+	var result CallResult
+	err := c.request("tools/call", map[string]any{"name": name, "arguments": arguments}, &result.Raw)
+	if err != nil {
+		return CallResult{}, err
+	}
+	if err := json.Unmarshal(result.Raw, &result); err != nil {
+		return CallResult{}, fmt.Errorf("tools/call: декодирование результата: %w", err)
+	}
+	return result, nil
+}
+
+// RunClient discovers and calls the demo tool over one MCP stdio session.
+// The caller owns the streams and the lifetime of the server process.
+func RunClient(in io.Reader, out io.Writer, length int, steps io.Writer, trace io.Writer) (string, error) {
+	session := NewClient(in, out, trace, "")
+	version, err := session.Initialize()
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintln(steps, "Согласовали MCP "+version)
+
+	tools, err := session.ListTools()
+	if err != nil {
 		return "", err
 	}
 	var toolName string
-	for _, tool := range listed.Tools {
+	for _, tool := range tools {
 		if tool.Name == challengeName {
 			toolName = tool.Name
 			break
@@ -62,12 +130,14 @@ func RunClient(in io.Reader, out io.Writer, length int, steps io.Writer, trace i
 	fmt.Fprintln(steps, "Нашли инструмент "+toolName)
 	fmt.Fprintf(steps, "Вызвали %s, длина %d\n", toolName, length)
 
-	var result toolResult
-	if err := session.request(3, "tools/call", map[string]any{
-		"name":      toolName,
-		"arguments": map[string]int{"length": length},
-	}, &result); err != nil {
+	arguments := json.RawMessage(fmt.Sprintf("{\"length\":%d}", length))
+	called, err := session.CallTool(toolName, arguments)
+	if err != nil {
 		return "", err
+	}
+	var result toolResult
+	if err := json.Unmarshal(called.Raw, &result); err != nil {
+		return "", fmt.Errorf("tools/call: декодирование результата: %w", err)
 	}
 	if result.IsError {
 		for _, content := range result.Content {
@@ -92,16 +162,17 @@ func RunClient(in io.Reader, out io.Writer, length int, steps io.Writer, trace i
 	return code, nil
 }
 
-func (c *client) send(msg message) error {
+func (c *Client) send(msg message) error {
 	raw, err := c.stream.write(msg)
-	if err == nil && c.trace != nil {
-		fmt.Fprintf(c.trace, "client -> server %s\n", raw)
+	if err == nil {
+		c.traceMessage("client -> server", raw)
 	}
 	return err
 }
 
-func (c *client) request(id int, method string, params any, result any) error {
-	request := message{Method: method, ID: json.RawMessage(strconv.Itoa(id))}
+func (c *Client) request(method string, params any, result any) error {
+	c.nextID++
+	request := message{Method: method, ID: json.RawMessage(strconv.Itoa(c.nextID))}
 	if params != nil {
 		var err error
 		request.Params, err = json.Marshal(params)
@@ -118,11 +189,11 @@ func (c *client) request(id int, method string, params any, result any) error {
 	return nil
 }
 
-func (c *client) receive(id json.RawMessage, result any) error {
+func (c *Client) receive(id json.RawMessage, result any) error {
 	for {
 		msg, raw, err := c.stream.read()
-		if raw != nil && c.trace != nil {
-			fmt.Fprintf(c.trace, "server -> client %s\n", raw)
+		if raw != nil {
+			c.traceMessage("server -> client", raw)
 		}
 		if err != nil {
 			return fmt.Errorf("чтение ответа: %w", err)
@@ -168,4 +239,15 @@ func (c *client) receive(id json.RawMessage, result any) error {
 		}
 		return nil
 	}
+}
+
+func (c *Client) traceMessage(direction string, raw []byte) {
+	if c.trace == nil {
+		return
+	}
+	if c.serverID == "" {
+		fmt.Fprintf(c.trace, "%s %s\n", direction, raw)
+		return
+	}
+	fmt.Fprintf(c.trace, "[%s] %s %s\n", c.serverID, direction, raw)
 }

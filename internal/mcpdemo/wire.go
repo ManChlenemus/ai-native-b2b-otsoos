@@ -41,14 +41,14 @@ type implementation struct {
 	Version string `json:"version"`
 }
 
-type toolDefinition struct {
+type ToolDefinition struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
 type toolList struct {
-	Tools []toolDefinition `json:"tools"`
+	Tools []ToolDefinition `json:"tools"`
 }
 
 type textContent struct {

@@ -110,7 +110,7 @@ func (s *server) call(request message) (any, *rpcError) {
 	}
 	switch request.Method {
 	case "tools/list":
-		return toolList{Tools: []toolDefinition{{
+		return toolList{Tools: []ToolDefinition{{
 			Name:        challengeName,
 			Description: "Сгенерировать проверочный код из заданного количества цифр",
 			InputSchema: json.RawMessage(fmt.Sprintf(
