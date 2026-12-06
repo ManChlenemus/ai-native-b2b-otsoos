@@ -16,6 +16,7 @@ import (
 	"otsoos/internal/agent"
 	"otsoos/internal/cli"
 	"otsoos/internal/gateway"
+	"otsoos/internal/observability"
 	"otsoos/internal/reminder"
 	"otsoos/internal/serviceauth"
 	"otsoos/internal/taskservice"
@@ -88,6 +89,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	recorder, closeTelemetry := observability.NewRuntime(context.Background(), "otsoos-service", os.Stderr)
+	defer closeTelemetry()
+	model.Recorder = recorder
 	master, err := serviceauth.Token()
 	if err != nil {
 		return err

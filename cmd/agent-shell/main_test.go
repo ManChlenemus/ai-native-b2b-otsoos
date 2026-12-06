@@ -3,13 +3,70 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"otsoos/internal/agent"
 )
+
+func TestAgentShellTracesModelRequest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	traceHeaders := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/traces" {
+			w.Header().Set("Content-Type", "application/x-protobuf")
+			return
+		}
+		traceHeaders <- r.Header.Get("Traceparent")
+		w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("LLM_GATEWAY_URL", server.URL)
+	t.Setenv("LLM_GATEWAY_KEY", "fixture-key")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", server.URL)
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	if err := run(t.Context(), "test prompt", "posix", "", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case parent := <-traceHeaders:
+		if !strings.HasPrefix(parent, "00-") || !strings.HasSuffix(parent, "-01") {
+			t.Fatalf("expected a sampled W3C trace header, got %q", parent)
+		}
+	default:
+		t.Fatal("model request was not sent")
+	}
+}
+
+func TestConsoleTelemetryModeHidesRawFailure(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	stderr := os.Stderr
+	t.Cleanup(func() { os.Stderr = stderr })
+	os.Stderr = writer
+	ui := &consoleUI{metadataOnly: true}
+	ui.failure(errors.New("upstream-private-payload-marker"))
+	_ = writer.Close()
+	os.Stderr = stderr
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "upstream-private-payload-marker") || len(data) == 0 {
+		t.Fatalf("expected a safe diagnostic, got %q", data)
+	}
+}
 
 // Run with SANDBOX_INTEGRATION=1 and alpine:3.22 available to Docker.
 func TestShellRoundTrip(t *testing.T) {
@@ -21,7 +78,20 @@ func TestShellRoundTrip(t *testing.T) {
 			Messages []agent.Message
 			Tools    []agent.Definition
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 || len(req.Tools) != 1 || req.Tools[0].Function.Name != "shell" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		hasShell := false
+		for _, tool := range req.Tools {
+			name := tool.Function.Name
+			hasShell = hasShell || name == "shell"
+			if strings.HasPrefix(name, "mcp_") {
+				http.Error(w, "unexpected MCP tool", 400)
+				return
+			}
+		}
+		if !hasShell {
 			http.Error(w, "invalid request", 400)
 			return
 		}

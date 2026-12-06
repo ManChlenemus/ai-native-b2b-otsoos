@@ -3,7 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+
+	"otsoos/internal/observability"
 )
 
 type Message struct {
@@ -40,6 +43,16 @@ type Tool interface {
 	Execute(context.Context, json.RawMessage) (string, error)
 }
 
+type invalidToolArguments struct{ error }
+
+func (e invalidToolArguments) Unwrap() error { return e.error }
+
+// InvalidToolArguments marks a tool's validation failure and preserves the
+// original error text for the model.
+func InvalidToolArguments(err error) error {
+	return invalidToolArguments{err}
+}
+
 type Model interface {
 	Complete(context.Context, []Message, []Definition) (Message, error)
 }
@@ -51,10 +64,19 @@ type Agent struct {
 	Tools    []Tool
 	MaxSteps int
 	Record   func(Message) error
+	Recorder *observability.Recorder
 }
 
 // Run appends to a private copy so callers retain ownership of their history.
-func (a *Agent) Run(ctx context.Context, history []Message) ([]Message, error) {
+func (a *Agent) Run(ctx context.Context, history []Message) (_ []Message, runErr error) {
+	ctx, finish := a.Recorder.Start(ctx, observability.AgentRun)
+	defer func() {
+		code := observability.ContextError(runErr)
+		if runErr != nil && code == "" {
+			code = observability.AgentFailed
+		}
+		finish(observability.Result{Code: code})
+	}()
 	if a.Model == nil {
 		return nil, fmt.Errorf("model is required")
 	}
@@ -110,18 +132,27 @@ func (a *Agent) Run(ctx context.Context, history []Message) ([]Message, error) {
 			}
 			var result string
 			var toolErr error
+			var telemetry observability.Result
 			tool, ok := registry[call.Function.Name]
+			toolCtx, finishTool := a.Recorder.Start(ctx, observability.ToolCall)
+			if ok {
+				telemetry.Fields.ToolName = call.Function.Name
+			}
 			if call.Function.Arguments == "" {
 				call.Function.Arguments = "{}"
 			}
 			switch {
 			case !ok:
 				toolErr = fmt.Errorf("unknown tool: %s", call.Function.Name)
+				telemetry.Code = observability.ToolUnknown
 			case !json.Valid([]byte(call.Function.Arguments)):
 				toolErr = fmt.Errorf("invalid JSON arguments")
+				telemetry.Code = observability.ToolInvalidArguments
 			default:
-				result, toolErr = tool.Execute(ctx, json.RawMessage(call.Function.Arguments))
+				result, toolErr = tool.Execute(toolCtx, json.RawMessage(call.Function.Arguments))
+				telemetry.Code = toolErrorCode(toolCtx, toolErr)
 			}
+			finishTool(telemetry)
 			payload := struct {
 				Status string `json:"status"`
 				Data   string `json:"data,omitempty"`
@@ -143,4 +174,21 @@ func (a *Agent) Run(ctx context.Context, history []Message) ([]Message, error) {
 		}
 	}
 	return messages, fmt.Errorf("agent step limit reached: %d", limit)
+}
+
+func toolErrorCode(ctx context.Context, err error) observability.ErrorCode {
+	if err == nil {
+		return ""
+	}
+	if code := observability.ContextError(err); code != "" {
+		return code
+	}
+	if code := observability.ContextError(ctx.Err()); code != "" {
+		return code
+	}
+	var invalid invalidToolArguments
+	if errors.As(err, &invalid) {
+		return observability.ToolInvalidArguments
+	}
+	return observability.ToolFailed
 }

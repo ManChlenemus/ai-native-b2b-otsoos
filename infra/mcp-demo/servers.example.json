@@ -1,0 +1,29 @@
+{
+  "servers": [
+    {
+      "id": "demo-a",
+      "image": "otsoos/mcp-demo:local",
+      "command": [
+        "/usr/local/bin/mcp-demo",
+        "serve"
+      ]
+    },
+    {
+      "id": "demo-b",
+      "image": "otsoos/mcp-demo:local",
+      "command": [
+        "/usr/local/bin/mcp-demo",
+        "serve"
+      ]
+    },
+    {
+      "id": "time",
+      "image": "otsoos/mcp-time:local",
+      "command": [
+        "/app/.venv/bin/mcp-server-time",
+        "--local-timezone",
+        "UTC"
+      ]
+    }
+  ]
+}

@@ -6,14 +6,25 @@ services:
       - "127.0.0.1:4000:4000"
     volumes:
       - ./infra/litellm/config.yaml:/app/config.yaml:ro
+      - ./infra/litellm/provider_usage/provider_usage.py:/app/provider_usage.py:ro
+      - ./infra/litellm/provider_usage/provider_usage_capture.py:/app/provider_usage_capture.py:ro
     environment:
-      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@database:5432/litellm
+      DATABASE_URL: &gateway_database postgresql://litellm:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@database:5432/litellm
+      OTSOOS_PROVIDER_USAGE_DATABASE_URL: *gateway_database
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
       GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY in .env}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Set LITELLM_SALT_KEY in .env}
     depends_on:
       database:
         condition: service_healthy
+  search:
+    image: searxng/searxng@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      SEARXNG_SECRET: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+    volumes:
+      - ./infra/searxng/settings.yml:/etc/searxng/settings.yml:ro
   database:
     image: postgres:17-alpine
     environment:

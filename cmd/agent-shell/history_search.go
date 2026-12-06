@@ -30,12 +30,12 @@ type historyHit struct {
 func (h historySearch) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var request struct{ Query string }
 	if err := json.Unmarshal(args, &request); err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	query := strings.TrimSpace(request.Query)
 	words := terms(query)
 	if len(words) == 0 || len(query) > 512 {
-		return "", fmt.Errorf("provide search words (at most 512 bytes)")
+		return "", agent.InvalidToolArguments(fmt.Errorf("provide search words (at most 512 bytes)"))
 	}
 	hits := []historyHit{}
 	searchResults := map[string]bool{}

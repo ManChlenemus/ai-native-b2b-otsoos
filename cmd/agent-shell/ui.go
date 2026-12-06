@@ -13,6 +13,7 @@ import (
 
 type consoleUI struct {
 	color, debug bool
+	metadataOnly bool
 	used, budget int
 	facts        int
 }
@@ -39,7 +40,13 @@ func (u *consoleUI) paint(code, text string) string {
 	return "\x1b[" + code + "m" + text + "[0m"
 }
 func (u *consoleUI) status(text string) { fmt.Fprintln(os.Stderr, u.paint("90", "  "+text)) }
-func (u *consoleUI) failure(err error)  { fmt.Fprintln(os.Stderr, u.paint("31", "  ✗ "+err.Error())) }
+func (u *consoleUI) failure(err error) {
+	if u.metadataOnly {
+		fmt.Fprintln(os.Stderr, u.paint("31", "  ✗ Операция завершилась ошибкой."))
+		return
+	}
+	fmt.Fprintln(os.Stderr, u.paint("31", "  ✗ "+err.Error()))
+}
 func (u *consoleUI) percent() string {
 	if u.budget == 0 || u.used < 0 {
 		return "—"
@@ -70,18 +77,28 @@ type visibleTool struct {
 func (t visibleTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	name := t.Definition().Function.Name
 	detail := name
-	var request struct{ Command, Query string }
+	var request struct{ Command, Query, URL string }
 	_ = json.Unmarshal(args, &request)
-	if name == "shell" {
+	if name == "shell" && !t.ui.metadataOnly {
 		detail = "shell · " + request.Command
 	}
-	if name == "search_chat_history" {
+	if name == "search_chat_history" && !t.ui.metadataOnly {
 		detail = "Поиск по истории · " + request.Query
+	}
+	if name == "web_search" {
+		detail = "Поиск в интернете · " + request.Query
+	}
+	if name == "read_web_page" {
+		detail = "Читаю страницу · " + request.URL
 	}
 	t.ui.status("◌ " + detail)
 	result, err := t.Tool.Execute(ctx, args)
 	if err != nil {
-		t.ui.failure(err)
+		if t.ui.metadataOnly {
+			t.ui.status("✗ " + name + " · ошибка")
+		} else {
+			t.ui.failure(err)
+		}
 	} else {
 		status := "✓ " + name + " · выполнено"
 		if name == "shell" {
@@ -103,7 +120,7 @@ func (t visibleTool) Execute(ctx context.Context, args json.RawMessage) (string,
 		}
 		t.ui.status(status)
 	}
-	if t.ui.debug {
+	if t.ui.debug && !t.ui.metadataOnly {
 		t.ui.status("Результат " + name + ": " + result)
 	}
 	return result, err
