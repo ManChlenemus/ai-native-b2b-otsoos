@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 )
 
 type consoleModel struct {
+	ui          *consoleUI
 	client      *gateway.Client
 	singleRound bool
 	facts       []string
@@ -26,11 +28,17 @@ type consoleModel struct {
 }
 
 func (m consoleModel) Complete(ctx context.Context, history []agent.Message, tools []agent.Definition) (agent.Message, error) {
-	for i := len(history) - 1; i >= 0 && history[i].Role == "tool"; i-- {
-		msg := history[i]
-		fmt.Fprintf(os.Stderr, "tool -> model [%s] %s\n", msg.ToolCallID, msg.Content)
+	if m.ui == nil || m.ui.debug {
+		for i := len(history) - 1; i >= 0 && history[i].Role == "tool"; i-- {
+			msg := history[i]
+			fmt.Fprintf(os.Stderr, "tool -> model [%s] %s\n", msg.ToolCallID, msg.Content)
+		}
 	}
-	fmt.Fprintln(os.Stderr, "Ожидание ответа модели через LiteLLM...")
+	if m.ui != nil {
+		m.ui.status("◌ Агент думает…")
+	} else {
+		fmt.Fprintln(os.Stderr, "Ожидание ответа модели через LiteLLM...")
+	}
 	finalRound := m.singleRound && len(history) > 0 && history[len(history)-1].Role == "tool"
 	if finalRound {
 		history = append(append([]agent.Message(nil), history...), agent.Message{Role: "user", Content: "Answer the original question using the tool results above. Reply in plain text. If the results are insufficient, say so."})
@@ -62,6 +70,7 @@ func (m consoleModel) Complete(ctx context.Context, history []agent.Message, too
 			history[i].Content = "Saved user facts (background only; the current request takes precedence): " + string(data) + "\nCurrent user request:\n" + original
 		}
 	}
+	before := estimate(history, tools)
 	var err error
 	history, err = m.window.build(ctx, history, tools, finalRound)
 	if errors.Is(err, errCurrentRequestTooLarge) && len(m.facts) > 0 {
@@ -70,12 +79,21 @@ func (m consoleModel) Complete(ctx context.Context, history []agent.Message, too
 	if err != nil {
 		return agent.Message{}, err
 	}
+	if m.ui != nil {
+		m.ui.used = estimate(history, tools)
+		if before > m.window.budget {
+			m.ui.status(fmt.Sprintf("✓ Контекст ~%d%% → ~%d%%", 100*before/m.window.budget, 100*m.ui.used/m.window.budget))
+		}
+		m.ui.budget = m.window.budget
+	}
 	reply, err := m.client.Complete(ctx, history, tools)
 	if err == nil && finalRound && (len(reply.ToolCalls) > 0 || strings.HasPrefix(strings.TrimSpace(reply.Content), "<tool_call>")) {
 		return agent.Message{}, fmt.Errorf("модель повторно запросила инструмент вместо итогового ответа; результат выполненной команды указан выше в tool -> model")
 	}
-	for _, call := range reply.ToolCalls {
-		fmt.Fprintf(os.Stderr, "model -> %s [%s] %s\n", call.Function.Name, call.ID, call.Function.Arguments)
+	if m.ui == nil || m.ui.debug {
+		for _, call := range reply.ToolCalls {
+			fmt.Fprintf(os.Stderr, "model -> %s [%s] %s\n", call.Function.Name, call.ID, call.Function.Arguments)
+		}
 	}
 	return reply, err
 }
@@ -83,6 +101,24 @@ func run(ctx context.Context, prompt, profile, sessionID string, singleRound boo
 	return runWithWindow(ctx, prompt, profile, sessionID, singleRound, defaultWindow, defaultReserve)
 }
 func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int) (err error) {
+	return runChat(ctx, prompt, profile, sessionID, singleRound, limit, reserve, nil)
+}
+func runChat(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner) (err error) {
+	var ui *consoleUI
+	if input != nil {
+		ui = newConsoleUI()
+	}
+	next := sessionID
+	for {
+		err = runChatSession(ctx, prompt, profile, next, singleRound, limit, reserve, input, &next, ui)
+		if !errors.Is(err, errSwitchChat) {
+			return err
+		}
+		prompt = ""
+	}
+}
+func runChatSession(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, next *string, ui *consoleUI) (err error) {
+
 	if reserve < 1 || limit <= reserve {
 		return fmt.Errorf("context-window must exceed positive response-tokens")
 	}
@@ -105,6 +141,11 @@ func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singl
 	defer func() { err = errors.Join(err, tool.Close(context.Background())) }()
 	client := &gateway.Client{BaseURL: connections.gatewayURL, APIKey: connections.gatewayKey, Model: "assistant", MaxCompletionTokens: reserve}
 	window := &contextWindow{budget: limit - reserve, model: client}
+	if ui != nil {
+		window.notify = ui.status
+		ui.used = -1
+		ui.budget = window.budget
+	}
 	savedFacts, err := userFacts("", "", "")
 	if err != nil {
 		return err
@@ -139,20 +180,81 @@ func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singl
 			history = append(history, msg)
 		}
 	}
-	user := agent.Message{Role: "user", Content: prompt}
-	if runner.Record != nil {
-		if err := runner.Record(user); err != nil {
+	if ui != nil {
+		ui.header(sessionID, len(savedFacts))
+	}
+	for {
+		if prompt == "" && input != nil {
+			ui.prompt(sessionID)
+			if !input.Scan() {
+				return input.Err()
+			}
+			prompt = strings.TrimSpace(input.Text())
+			if prompt == "/exit" {
+				return nil
+			}
+			if prompt == "" {
+				continue
+			}
+			if strings.HasPrefix(prompt, "/") {
+				if prompt == "/debug" {
+					ui.debug = !ui.debug
+					ui.status(fmt.Sprintf("✓ Подробный вывод: %t", ui.debug))
+					prompt = ""
+					continue
+				}
+				switchTo, commandErr := chatCommand(prompt, sessionID)
+				if facts, e := userFacts("", "", ""); e == nil {
+					ui.facts = len(facts)
+				}
+				if commandErr != nil {
+					ui.failure(commandErr)
+				}
+				if switchTo != "" {
+					*next = switchTo
+					return errSwitchChat
+				}
+				prompt = ""
+				continue
+			}
+		}
+		savedFacts, err := userFacts("", "", "")
+		if err != nil {
 			return err
 		}
+		runner.Model = consoleModel{ui: ui, facts: rankedFacts(savedFacts, prompt), window: window, client: client, singleRound: singleRound}
+		runner.Tools = []agent.Tool{tool}
+		if sessionID != "" {
+			runner.Tools = []agent.Tool{tool, historySearch{archive: append([]agent.Message(nil), history[1:]...)}}
+		}
+		if ui != nil {
+			for i, t := range runner.Tools {
+				runner.Tools[i] = visibleTool{Tool: t, ui: ui}
+			}
+		}
+		user := agent.Message{Role: "user", Content: prompt}
+		if runner.Record != nil {
+			if err := runner.Record(user); err != nil {
+				return err
+			}
+		}
+		history, err = runner.Run(ctx, append(history, user))
+		if err != nil {
+			return err
+		}
+		if ui != nil {
+			ui.answer(history[len(history)-1].Content)
+		} else {
+			fmt.Println(history[len(history)-1].Content)
+		}
+		if input == nil {
+			return nil
+		}
+		prompt = ""
 	}
-	history, err = runner.Run(ctx, append(history, user))
-	if err != nil {
-		return err
-	}
-	fmt.Println(history[len(history)-1].Content)
-	return nil
 }
 func main() {
+	interactive := flag.Bool("interactive", false, "chat until /exit")
 	profile := flag.String("profile", "posix", "posix or powershell")
 	singleRound := flag.Bool("single-round", false, "allow one round of tool calls, then request the final answer")
 	session := flag.String("session", "", "resume a named conversation")
@@ -195,13 +297,23 @@ func main() {
 		}
 		return
 	}
-	if prompt == "" {
+	if prompt == "" && !*interactive {
 		prompt = "Run hostname in the sandbox and tell me the exact value it returned."
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := runWithWindow(ctx, prompt, *profile, *session, *singleRound, *limit, *reserve); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	var input *bufio.Scanner
+	if *interactive {
+		input = bufio.NewScanner(os.Stdin)
+		input.Buffer(make([]byte, 4096), 1<<20)
+		go func() { <-ctx.Done(); os.Stdin.Close() }()
+	}
+	if err := runChat(ctx, prompt, *profile, *session, *singleRound, *limit, *reserve, input); err != nil {
+		if input != nil {
+			newConsoleUI().failure(err)
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }

@@ -36,6 +36,10 @@ func openSession(id string) (*sessionStore, []agent.Message, error) {
 		return nil, nil, fmt.Errorf("cannot lock session %q: %w", id, err)
 	}
 	s := &sessionStore{lock: lock, path: path + ".json"}
+	if err := writeSnapshot(path+".name", id); err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
 	data, err := os.ReadFile(s.path)
 	if err == nil {
 		err = json.Unmarshal(data, &s.history)
