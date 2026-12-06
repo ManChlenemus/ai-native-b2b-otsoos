@@ -13,7 +13,7 @@ import (
 func TestRunWithStub(t *testing.T) {
 	input := strings.NewReader("Привет\nЧто я написал сначала?\n/exit\nлишняя реплика\n")
 	var out, diagnostics bytes.Buffer
-	if err := Run(context.Background(), input, &out, &diagnostics, NewStub()); err != nil {
+	if err := RunWithResume(context.Background(), input, &out, &diagnostics, NewStub()); err != nil {
 		t.Fatal(err)
 	}
 	const want = "Ты написал «Привет».\nВ начале ты написал «Привет».\n"
