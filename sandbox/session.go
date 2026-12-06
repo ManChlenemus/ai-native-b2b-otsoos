@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// ErrImageNotFound identifies a missing local image during container creation.
+var ErrImageNotFound = errors.New("sandbox image not found")
+
 type Session struct {
 	docker     *client.Client
 	id         string
@@ -69,12 +72,18 @@ func OpenWithConfig(ctx context.Context, docker *client.Client, cfg Config) (*Se
 		},
 	})
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return nil, fmt.Errorf("create sandbox: %w (%q): %w", ErrImageNotFound, cfg.Image, err)
+		}
 		return nil, fmt.Errorf("create sandbox: %w", err)
 	}
 	s := &Session{docker: docker, id: sandbox.ID, config: cfg}
 	if _, err := docker.ContainerStart(ctx, s.id, client.ContainerStartOptions{}); err != nil {
-		_ = s.Close(context.Background())
-		return nil, fmt.Errorf("start sandbox: %w", err)
+		startErr := fmt.Errorf("start sandbox: %w", err)
+		if cleanupErr := s.Close(context.WithoutCancel(ctx)); cleanupErr != nil {
+			return nil, errors.Join(startErr, fmt.Errorf("remove sandbox after startup failure: %w", cleanupErr))
+		}
+		return nil, startErr
 	}
 	return s, nil
 }
@@ -100,3 +109,6 @@ func (s *Session) Close(ctx context.Context) error {
 
 // ShellName identifies the configured shell inside the running container.
 func (s *Session) ShellName() string { return s.config.Shell[0] }
+
+// ID identifies the Docker container owned by the session.
+func (s *Session) ID() string { return s.id }
