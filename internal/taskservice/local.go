@@ -32,7 +32,7 @@ func openLocal(token string, model *gateway.Client, ownerPath string) (*Service,
 	}
 	ownerDir := filepath.Join(base, "otsoos", "task-service", ownerPath)
 	path := filepath.Join(ownerDir, "state.json")
-	return New(path, token, func(ctx context.Context, history []agent.Message) (string, error) {
+	return NewWithRecorder(path, token, func(ctx context.Context, history []agent.Message) (string, error) {
 		id, ok := ctx.Value(taskIDKey{}).(string)
 		if !ok || id == "" {
 			return "", errors.New("missing task ID")
@@ -70,11 +70,11 @@ func openLocal(token string, model *gateway.Client, ownerPath string) (*Service,
 		} else {
 			return "", err
 		}
-		runner := agent.Agent{Model: model, Tools: append(append([]agent.Tool{shell}, filetool.New(files)...), filetool.SkillTool{Store: files})}
+		runner := agent.Agent{Model: model, Recorder: model.Recorder, Tools: append(append([]agent.Tool{shell}, filetool.New(files)...), filetool.SkillTool{Store: files})}
 		result, err := runner.Run(ctx, history)
 		if err != nil {
 			return "", err
 		}
 		return result[len(result)-1].Content, nil
-	})
+	}, model.Recorder)
 }

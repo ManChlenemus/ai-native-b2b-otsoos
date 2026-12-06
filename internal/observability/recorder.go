@@ -21,6 +21,8 @@ const (
 	ToolCall  Operation = "tool.call"
 	Turn      Operation = "turn.run"
 	JobSubmit Operation = "job.submit"
+	JobAccept Operation = "job.accept"
+	JobRun    Operation = "job.run"
 )
 
 type ErrorCode string
@@ -148,7 +150,7 @@ func (r *Recorder) Start(ctx context.Context, operation Operation) (context.Cont
 	switch operation {
 	case ModelCall, JobSubmit:
 		kind = trace.SpanKindClient
-	case AgentRun, ToolCall, Turn:
+	case AgentRun, ToolCall, Turn, JobAccept, JobRun:
 	default:
 		return ctx, func(Result) {}
 	}
