@@ -17,10 +17,15 @@ services:
     volumes: [./fixture.py:/fixture.py:ro]
   gateway:
     image: ghcr.io/berriai/litellm@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
-    command: [--config, /fixture.yaml, --port, '4000']
-    volumes: [./gateway.yaml:/fixture.yaml:ro, ./probe.py:/probe.py:ro]
+    command: [--config, /app/fixture.yaml, --port, '4000']
+    volumes:
+      - ./gateway.yaml:/app/fixture.yaml:ro
+      - ./probe.py:/probe.py:ro
+      - ../../litellm/provider_usage/provider_usage.py:/app/provider_usage.py:ro
+      - ../../litellm/provider_usage/provider_usage_capture.py:/app/provider_usage_capture.py:ro
     environment:
-      DATABASE_URL: postgresql://fixture:fixture@database:5432/fixture
+      DATABASE_URL: &fixture_database postgresql://fixture:fixture@database:5432/fixture
+      OTSOOS_PROVIDER_USAGE_DATABASE_URL: *fixture_database
       LITELLM_MASTER_KEY: sk-observability-local-fixture
       LITELLM_SALT_KEY: sk-observability-local-fixture-salt
       LITELLM_OFFLINE_MODE: 'true'

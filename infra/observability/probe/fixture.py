@@ -7,6 +7,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAYLOAD_MARKER = 'otsoos-observability-payload-canary'
 TOOL_CALL_ID = 'call_' + PAYLOAD_MARKER
+POSITIVE_USAGE = dict(prompt_tokens=3, completion_tokens=5, total_tokens=8)
+USAGE_BY_MODE = {
+    'positive': POSITIVE_USAGE,
+    'zero': dict(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+    'partial': dict(prompt_tokens=3, total_tokens=8),
+    'invalid': dict(prompt_tokens=-1, completion_tokens=5, total_tokens=4),
+    'fragmented': POSITIVE_USAGE,
+    'cancelled': POSITIVE_USAGE,
+}
+
+
+def stream_event(chunk):
+    return 'data: ' + json.dumps(chunk) + '\n\n'
 
 
 def challenge_reply(message):
@@ -41,20 +54,24 @@ class Fixture(BaseHTTPRequestHandler):
                 self.send_error(400, 'Unexpected challenge fixture request')
                 return
             mode = 'positive'
-        values = {'zero': (0, 0), 'positive': (3, 5)}
-        tokens = values.get(mode)
-        usage = None if tokens is None else dict(prompt_tokens=tokens[0], completion_tokens=tokens[1], total_tokens=sum(tokens))
+        usage = USAGE_BY_MODE.get(mode)
         completion = dict(id='chatcmpl-' + uuid.uuid4().hex, model='fixture', created=int(time.time()))
+        tail = ''
         if payload.get('stream'):
             common = dict(completion, object='chat.completion.chunk')
-            chunks = [
-                dict(common, choices=[dict(index=0, delta=dict(role='assistant', content='ok'), finish_reason=None)]),
-                dict(common, choices=[dict(index=0, delta={}, finish_reason='stop')]),
-            ]
-            if mode != 'missing':
-                chunks.append(dict(common, choices=[], usage=usage))
-            body = ''.join('data: ' + json.dumps(chunk) + '\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
             content_type = 'text/event-stream'
+            content = PAYLOAD_MARKER if mode == 'fragmented' else 'ok'
+            first = dict(common, choices=[dict(index=0, delta=dict(role='assistant', content=content), finish_reason=None)])
+            if mode == 'fragmented':
+                first['usage'] = None
+            body = stream_event(first)
+            if mode == 'fragmented':
+                body = ': ' + PAYLOAD_MARKER + '\n\n' + body
+            if mode != 'incomplete':
+                tail = stream_event(dict(common, choices=[dict(index=0, delta={}, finish_reason='stop')]))
+                if mode != 'missing':
+                    tail += stream_event(dict(common, choices=[], usage=usage))
+                tail += 'data: [DONE]\n\n'
         else:
             completion.update(object='chat.completion', choices=[dict(index=0, message=reply, finish_reason=finish_reason)])
             if mode != 'missing':
@@ -62,11 +79,20 @@ class Fixture(BaseHTTPRequestHandler):
             body = json.dumps(completion)
             content_type = 'application/json'
         encoded = body.encode()
+        encoded_tail = tail.encode()
         self.send_response(200)
         self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(encoded)))
+        self.send_header('Content-Length', str(len(encoded) + len(encoded_tail)))
         self.end_headers()
-        self.wfile.write(encoded)
+        try:
+            self.wfile.write(encoded)
+            if encoded_tail:
+                if mode == 'cancelled':
+                    self.wfile.flush()
+                    time.sleep(2)
+                self.wfile.write(encoded_tail)
+        except ConnectionError:
+            return
 
 
 if __name__ == '__main__':

@@ -8,6 +8,8 @@
     \set conditional_routes fixture
 \endif
 
+\ir provider-usage.sql
+
 BEGIN;
 
 SELECT 'CREATE ROLE grafana_spend_reader'
@@ -55,10 +57,13 @@ WITH ledger AS (
         spend.prompt_tokens,
         spend.completion_tokens,
         spend.spend,
-        evidence.usage_status AS evidence_status,
-        evidence.input_tokens,
-        evidence.output_tokens
+        COALESCE(observed.usage_status, evidence.usage_status) AS evidence_status,
+        CASE WHEN observed.usage_status IS NOT NULL THEN observed.input_tokens ELSE evidence.input_tokens END AS input_tokens,
+        CASE WHEN observed.usage_status IS NOT NULL THEN observed.output_tokens ELSE evidence.output_tokens END AS output_tokens
     FROM public."LiteLLM_SpendLogs" AS spend
+    LEFT JOIN observability.provider_usage_observation AS observed
+        ON observed.gateway_call_id = COALESCE(NULLIF(spend.litellm_call_id, ''), spend.metadata->>'litellm_call_id')
+        AND observed.response_id = spend.request_id
     LEFT JOIN observability.provider_usage_evidence AS evidence ON evidence.spend_id = spend.request_id
 ), classified AS (
     SELECT ledger.*,
@@ -111,6 +116,7 @@ FROM priced;
 
 REVOKE ALL ON TABLE public."LiteLLM_SpendLogs" FROM grafana_spend_reader;
 REVOKE ALL ON TABLE observability.provider_usage_evidence FROM PUBLIC, grafana_spend_reader;
+REVOKE ALL ON TABLE observability.provider_usage_observation FROM PUBLIC, grafana_spend_reader;
 REVOKE ALL ON TABLE observability.litellm_spend FROM PUBLIC, grafana_spend_reader;
 GRANT USAGE ON SCHEMA observability TO grafana_spend_reader;
 GRANT SELECT ON TABLE observability.litellm_spend TO grafana_spend_reader;

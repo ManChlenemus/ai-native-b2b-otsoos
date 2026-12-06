@@ -2,6 +2,20 @@ include:
   - ../compose.tracing.yaml
 
 services:
+  provider-usage-init:
+    image: postgres:17-alpine
+    entrypoint: [psql, -v, ON_ERROR_STOP=1, -f, /provider-usage.sql]
+    volumes:
+      - ../provider-usage.sql:/provider-usage.sql:ro
+    environment:
+      PGHOST: database
+      PGDATABASE: fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture
+      PGCONNECT_TIMEOUT: '3'
+    depends_on:
+      database:
+        condition: service_healthy
   fixture:
     volumes:
       - ./assert_trace.py:/assert_trace.py:ro
@@ -10,6 +24,7 @@ services:
       - '127.0.0.1:14000:4000'
     networks: [default, observability-access]
     environment:
+      OTSOOS_PROVIDER_USAGE_CAPTURE: '1'
       LITELLM_OTEL_V2: 'true'
       OTEL_EXPORTER: otlp_http
       OTEL_ENDPOINT: http://collector:4318
@@ -17,4 +32,6 @@ services:
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: no_content
     depends_on:
       collector:
+        condition: service_started
+      provider-usage-init:
         condition: service_started

@@ -21,11 +21,14 @@ services:
       GRAFANA_SPEND_DB_PASSWORD: fixture-grafana-reader
     volumes:
       - ../spend-report.sql:/spend-report.sql:ro
+      - ../provider-usage.sql:/provider-usage.sql:ro
     depends_on:
       database:
         condition: service_healthy
       gateway:
         condition: service_started
+      provider-usage-init:
+        condition: service_completed_successfully
   grafana:
     image: grafana/grafana:12.4.16
     ports:
