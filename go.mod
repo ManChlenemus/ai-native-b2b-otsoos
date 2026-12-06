@@ -1,4 +1,4 @@
-module ai-native-b2b
+module otsos
 
 go 1.26.0
 

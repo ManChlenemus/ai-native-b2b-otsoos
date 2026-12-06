@@ -1,0 +1,94 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"otsoos/internal/agent"
+)
+
+const (
+	defaultRequestTimeout = 60 * time.Second
+	maxResponseBytes      = 4 << 20
+)
+
+type Client struct {
+	BaseURL    string
+	APIKey     string
+	Model      string
+	HTTPClient *http.Client
+}
+
+func (c *Client) Complete(ctx context.Context, messages []agent.Message, tools []agent.Definition) (agent.Message, error) {
+	var zero agent.Message
+	if c.BaseURL == "" || c.Model == "" {
+		return zero, fmt.Errorf("gateway URL and model route are required")
+	}
+	body, err := json.Marshal(struct {
+		Model    string             `json:"model"`
+		Messages []agent.Message    `json:"messages"`
+		Tools    []agent.Definition `json:"tools,omitempty"`
+	}{c.Model, messages, tools})
+	if err != nil {
+		return zero, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return zero, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultRequestTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return zero, fmt.Errorf("gateway request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return zero, fmt.Errorf("gateway HTTP status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return zero, err
+	}
+	if len(data) > maxResponseBytes {
+		return zero, fmt.Errorf("gateway response too large")
+	}
+	var result struct {
+		Choices []struct {
+			Message      agent.Message `json:"message"`
+			FinishReason string        `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return zero, fmt.Errorf("decode gateway response: %w", err)
+	}
+	if len(result.Choices) != 1 {
+		return zero, fmt.Errorf("expected one model choice, got %d", len(result.Choices))
+	}
+	choice := result.Choices[0]
+	if choice.Message.Role != "assistant" {
+		return zero, fmt.Errorf("expected assistant message")
+	}
+	if choice.FinishReason != "stop" && choice.FinishReason != "tool_calls" {
+		return zero, fmt.Errorf("incomplete model response: %s", choice.FinishReason)
+	}
+	if (choice.FinishReason == "tool_calls") != (len(choice.Message.ToolCalls) > 0) {
+		return zero, fmt.Errorf("inconsistent tool call response")
+	}
+	if len(choice.Message.ToolCalls) == 0 && strings.TrimSpace(choice.Message.Content) == "" {
+		return zero, fmt.Errorf("empty model response")
+	}
+	return choice.Message, nil
+}
