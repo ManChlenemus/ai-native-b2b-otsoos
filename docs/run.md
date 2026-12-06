@@ -65,6 +65,19 @@ docker pull mcr.microsoft.com/powershell:7.4-ubuntu-22.04
 go run ./cmd/agent-shell -profile powershell -single-round 'Выполни $PSVersionTable.PSVersion.ToString() и верни версию'
 ```
 
+## Локальная диагностика агента
+
+Чтобы записать структурированные события одного хода, включи режим диагностики перед запуском агента.
+
+```powershell
+$env:OTSOOS_OBSERVABILITY_LOGS = '1'
+go run ./cmd/gateway-check
+```
+
+Тот же режим работает с `go run ./cmd/agent-shell`. События в JSON идут в stderr, текст ответа — в stdout. `model_call_id` связывает событие модельного запроса с метаданными LiteLLM. Поля `usage_status` и токены показывают данные, полученные из ответа LiteLLM. Для учёта происхождения токенов нужна проверка ответа провайдера до нормализации шлюзом.
+
+Для отправки трасс в запущенный OTLP HTTP-приёмник задай `OTEL_EXPORTER_OTLP_ENDPOINT`. Например, для локального приёмника на порту 4318 укажи `http://127.0.0.1:4318`. В JSON-событиях появятся `trace_id` и `span_id`.
+
 ## Остановка шлюза
 
 ```powershell

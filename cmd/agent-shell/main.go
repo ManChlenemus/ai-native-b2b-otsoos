@@ -13,9 +13,12 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"otsoos/internal/agent"
 	"otsoos/internal/filetool"
 	"otsoos/internal/gateway"
+	"otsoos/internal/observability"
 	"otsoos/internal/shelltool"
 	"otsoos/sandbox"
 )
@@ -29,7 +32,8 @@ type consoleModel struct {
 }
 
 func (m consoleModel) Complete(ctx context.Context, history []agent.Message, tools []agent.Definition) (agent.Message, error) {
-	if m.ui == nil || m.ui.debug {
+	showPayload := m.client.Recorder == nil && (m.ui == nil || m.ui.debug)
+	if showPayload {
 		for i := len(history) - 1; i >= 0 && history[i].Role == "tool"; i-- {
 			msg := history[i]
 			fmt.Fprintf(os.Stderr, "tool -> model [%s] %s\n", msg.ToolCallID, msg.Content)
@@ -89,9 +93,9 @@ func (m consoleModel) Complete(ctx context.Context, history []agent.Message, too
 	}
 	reply, err := m.client.Complete(ctx, history, tools)
 	if err == nil && finalRound && (len(reply.ToolCalls) > 0 || strings.HasPrefix(strings.TrimSpace(reply.Content), "<tool_call>")) {
-		return agent.Message{}, fmt.Errorf("модель повторно запросила инструмент вместо итогового ответа; результат выполненной команды указан выше в tool -> model")
+		return agent.Message{}, errors.New("модель повторно запросила инструмент вместо итогового ответа")
 	}
-	if m.ui == nil || m.ui.debug {
+	if showPayload {
 		for _, call := range reply.ToolCalls {
 			fmt.Fprintf(os.Stderr, "model -> %s [%s] %s\n", call.Function.Name, call.ID, call.Function.Arguments)
 		}
@@ -105,20 +109,23 @@ func runWithWindow(ctx context.Context, prompt, profile, sessionID string, singl
 	return runChat(ctx, prompt, profile, sessionID, singleRound, limit, reserve, nil)
 }
 func runChat(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner) (err error) {
+	recorder, stop := observability.NewRuntime(ctx, "otsoos-cli", os.Stderr)
+	defer stop()
 	var ui *consoleUI
 	if input != nil {
 		ui = newConsoleUI()
+		ui.metadataOnly = recorder != nil
 	}
 	next := sessionID
 	for {
-		err = runChatSession(ctx, prompt, profile, next, singleRound, limit, reserve, input, &next, ui)
+		err = runChatSession(ctx, prompt, profile, next, singleRound, limit, reserve, input, &next, ui, recorder)
 		if !errors.Is(err, errSwitchChat) {
 			return err
 		}
 		prompt = ""
 	}
 }
-func runChatSession(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, next *string, ui *consoleUI) (err error) {
+func runChatSession(ctx context.Context, prompt, profile, sessionID string, singleRound bool, limit, reserve int, input *bufio.Scanner, next *string, ui *consoleUI, recorder *observability.Recorder) (err error) {
 
 	if reserve < 1 || limit <= reserve {
 		return fmt.Errorf("context-window must exceed positive response-tokens")
@@ -158,7 +165,10 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 	}
 	defer func() { err = errors.Join(err, tool.Close(context.Background())) }()
 	client.MaxCompletionTokens = reserve
-	window := &contextWindow{budget: limit - reserve, model: client}
+	client.Recorder = recorder
+	compactionClient := *client
+	compactionClient.Kind = observability.ModelCompaction
+	window := &contextWindow{budget: limit - reserve, model: &compactionClient}
 	if ui != nil {
 		window.notify = ui.status
 		ui.used = -1
@@ -169,7 +179,7 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 		return err
 	}
 	facts := rankedFacts(savedFacts, prompt)
-	runner := agent.Agent{Model: consoleModel{facts: facts, window: window, client: client, singleRound: singleRound}, Tools: append(append([]agent.Tool{tool}, filetool.New(files)...), filetool.SkillTool{Store: files})}
+	runner := agent.Agent{Model: consoleModel{facts: facts, window: window, client: client, singleRound: singleRound}, Tools: append(append([]agent.Tool{tool}, filetool.New(files)...), filetool.SkillTool{Store: files}), Recorder: recorder}
 	history := []agent.Message{{Role: "system", Content: "Answer conversational questions directly. Use shell only when the task needs command execution or observations from the sandbox. Use the simplest sufficient command. Once the output answers the question, immediately give the user that answer. Run another command only if the task remains incomplete."}}
 	if instructions, err := filetool.Instructions(ctx, files, "."); err != nil {
 		return err
@@ -269,7 +279,17 @@ func runChatSession(ctx context.Context, prompt, profile, sessionID string, sing
 				return err
 			}
 		}
-		history, err = runner.Run(ctx, append(history, user))
+		turnCtx := ctx
+		if recorder != nil {
+			turnCtx = observability.WithCorrelation(ctx, observability.Correlation{RequestID: uuid.NewString(), Channel: "cli"})
+		}
+		turnCtx, finish := recorder.Start(turnCtx, observability.Turn)
+		history, err = runner.Run(turnCtx, append(history, user))
+		code := observability.ContextError(err)
+		if err != nil && code == "" {
+			code = observability.TurnFailed
+		}
+		finish(observability.Result{Code: code})
 		if err != nil {
 			return err
 		}
@@ -340,8 +360,10 @@ func main() {
 		go func() { <-ctx.Done(); os.Stdin.Close() }()
 	}
 	if err := runChat(ctx, prompt, *profile, *session, *singleRound, *limit, *reserve, input); err != nil {
-		if input != nil {
-			newConsoleUI().failure(err)
+		if metadataOnly := observability.Enabled(); input != nil || metadataOnly {
+			ui := newConsoleUI()
+			ui.metadataOnly = metadataOnly
+			ui.failure(err)
 		} else {
 			fmt.Fprintln(os.Stderr, err)
 		}

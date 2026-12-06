@@ -46,10 +46,10 @@ func (t *Tool) Execute(ctx context.Context, args json.RawMessage) (string, error
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return "", err
+		return "", agent.InvalidToolArguments(err)
 	}
 	if strings.TrimSpace(request.Command) == "" {
-		return "", fmt.Errorf("command is required")
+		return "", agent.InvalidToolArguments(fmt.Errorf("command is required"))
 	}
 	if t.session == nil {
 		session, err := sandbox.Create(ctx, t.config)
