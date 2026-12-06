@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
+
 	"flag"
 	"fmt"
 	"os"
@@ -49,15 +49,10 @@ func run(ctx context.Context, mode, serviceOutput string) error {
 		}
 		return cli.RunWithResume(ctx, os.Stdin, os.Stdout, os.Stderr, backend)
 	case "agent":
-		key := os.Getenv("LLM_GATEWAY_KEY")
-		if key == "" {
-			return errors.New("для режима agent задайте LLM_GATEWAY_KEY")
+		client, err := gateway.NewFromEnv()
+		if err != nil {
+			return err
 		}
-		baseURL := os.Getenv("LLM_GATEWAY_URL")
-		if baseURL == "" {
-			baseURL = "http://127.0.0.1:4000/v1"
-		}
-		client := &gateway.Client{BaseURL: baseURL, APIKey: key, Model: "assistant"}
 		core := &agent.Agent{Model: client, Tools: []agent.Tool{&demotool.Challenge{}}}
 		return cli.Run(ctx, os.Stdin, os.Stdout, os.Stderr, cli.NewLocal(core))
 	default:

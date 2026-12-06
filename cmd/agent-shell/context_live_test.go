@@ -17,11 +17,11 @@ func TestLiveLongContext(t *testing.T) {
 		t.Skip("requires live gateway")
 	}
 	t.Chdir("../..")
-	c, err := loadConnections()
+	model, err := gateway.NewFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &gateway.Client{BaseURL: c.gatewayURL, APIKey: c.gatewayKey, Model: "assistant", MaxCompletionTokens: 1800}
+	model.MaxCompletionTokens = 1800
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	history := []agent.Message{{Role: "system", Content: "Answer using the conversation notes and current request."}}
