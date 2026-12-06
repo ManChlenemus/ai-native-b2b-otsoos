@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 
 	"otsoos/internal/agent"
 	"otsoos/internal/filetool"
@@ -352,7 +353,7 @@ func main() {
 	if prompt == "" && !*interactive {
 		prompt = "Run hostname in the sandbox and tell me the exact value it returned."
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var input *bufio.Scanner
 	if *interactive {
