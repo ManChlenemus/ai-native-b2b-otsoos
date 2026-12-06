@@ -44,7 +44,37 @@ func TestShellRoundTrip(t *testing.T) {
 	defer server.Close()
 	t.Setenv("LLM_GATEWAY_KEY", "local-test")
 	t.Setenv("LLM_GATEWAY_URL", server.URL)
-	if err := run(context.Background(), "check workspace", "posix", false); err != nil {
+	if err := run(context.Background(), "check workspace", "posix", "", false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionResumesAcrossRuns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	requests := make(chan []agent.Message, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Messages []agent.Message }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		requests <- body.Messages
+		w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"saved"}}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("LLM_GATEWAY_URL", server.URL)
+	t.Setenv("LLM_GATEWAY_KEY", "local-test")
+	for _, prompt := range []string{"first", "second"} {
+		if err := run(context.Background(), prompt, "posix", "demo", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-requests
+	history := <-requests
+	if len(history) != 4 || history[0].Role != "system" || history[1].Content != "first" || history[2].Content != "saved" || history[3].Content != "second" {
+		t.Fatalf("unexpected resumed history: %+v", history)
 	}
 }
