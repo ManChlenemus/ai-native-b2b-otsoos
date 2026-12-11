@@ -43,7 +43,7 @@ func chatCommand(line, current string) (string, error) {
 	arg = strings.TrimSpace(arg)
 	switch command {
 	case "/help":
-		fmt.Println("/new ИМЯ — новый чат; /chat ИМЯ — открыть чат; /chats — список; /remember КЛЮЧ ТЕКСТ — сохранить или исправить факт; /facts — память; /forget КЛЮЧ — удалить факт; /retry — повторить незавершённый запрос; /debug — подробности инструментов; /exit — выход")
+		fmt.Println("/new ИМЯ — новый чат; /chat ИМЯ — открыть чат; /chats — список\n/remember КЛЮЧ ТЕКСТ — сохранить или исправить факт; /facts — память; /forget КЛЮЧ — удалить факт\n/retry — повторить незавершённый запрос; /debug — подробности инструментов; /exit — выход")
 	case "/chat", "/new":
 		if arg == "" && command == "/chat" {
 			fmt.Println("Текущий чат:", current)
